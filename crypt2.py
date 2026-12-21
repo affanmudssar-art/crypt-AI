@@ -1,7 +1,6 @@
 import json
 import os
 import time
-import ollama
 import streamlit as st
 from ddgs import DDGS
 from google import genai
@@ -53,7 +52,7 @@ if not os.path.exists(PROFILE_FILE):
 
 profile = load_json(PROFILE_FILE, {})
 user_name = profile["name"]
-saved_api_key = load_json(API_FILE, {}).get("gemini_key", "")
+saved_api_key = st.secrets.get("GEMINI_API_KEY", "") or load_json(API_FILE, {}).get("gemini_key", "")
 knowledge_list = load_json(KNOWLEDGE_FILE, [])
 all_chats = load_json(ALL_CHATS_FILE, {})
 
@@ -93,23 +92,18 @@ with st.sidebar:
 
     st.divider()
     with st.expander("⚙️ Settings", expanded=False):
-        ai_mode = st.radio("Dimagh chunein:", ["✨ Smart Online (Gemini)", "🔒 Private Offline (Ollama)"])
         gemini_key = saved_api_key
-        selected_model = "llama3.2"
-        if ai_mode == "✨ Smart Online (Gemini)":
-            if saved_api_key:
-                st.success("✅ API Key Saved!")
-                if st.button("🔑 Key Badlein"):
-                    os.remove(API_FILE)
-                    st.rerun()
-            else:
-                nk = st.text_input("Gemini API Key:", type="password")
-                if st.button("💾 Key Save") and nk:
-                    save_json(API_FILE, {"gemini_key": nk.strip()})
-                    st.rerun()
-                gemini_key = nk
+        if saved_api_key:
+            st.success("✅ API Key Active!")
+            if os.path.exists(API_FILE) and st.button("🔑 Key Badlein"):
+                os.remove(API_FILE)
+                st.rerun()
         else:
-            selected_model = st.selectbox("Offline Model:", ["llama3.2", "gemma2:2b", "qwen2.5:0.5b"])
+            nk = st.text_input("Gemini API Key:", type="password")
+            if st.button("💾 Key Save") and nk:
+                save_json(API_FILE, {"gemini_key": nk.strip()})
+                st.rerun()
+            gemini_key = nk
 
         use_web = st.toggle("🌐 Internet Search", value=True)
         st.divider()
@@ -139,7 +133,7 @@ else:
     current_chat["messages"].insert(0, {"role": "system", "content": sys_txt})
 
 chat_history = current_chat["messages"]
-st.caption(f"**{current_chat['title']}** | **{ai_mode}** | Rules: **{len(knowledge_list)}**")
+st.caption(f"**{current_chat['title']}** | **✨ Cloud Gemini** | Rules: **{len(knowledge_list)}**")
 
 for msg in chat_history:
     if msg["role"] != "system":
@@ -154,16 +148,12 @@ def internet_se_dhundo(sawal):
 
 def stream_gemini(client, contents_list, sys_inst):
     for chunk in client.models.generate_content_stream(
-        model="gemini-3.5-flash-lite",
+        model="gemini-2.5-flash",
         contents=contents_list,
         config=types.GenerateContentConfig(system_instruction=sys_inst, temperature=0.7),
     ):
         if chunk.text:
             yield chunk.text
-
-def stream_ollama(model_name, msgs):
-    for chunk in ollama.chat(model=model_name, messages=msgs, stream=True, options={"temperature": 0.4}):
-        yield chunk["message"]["content"]
 
 user_input = st.chat_input(
     f"crypt AI se poochein, {user_name}...",
@@ -192,26 +182,22 @@ if user_input:
 
     with st.chat_message("assistant"):
         try:
-            if ai_mode == "✨ Smart Online (Gemini)":
-                if not gemini_key:
-                    st.error("Pehle Settings mein ja kar API Key save karein!")
-                    st.stop()
-                client = genai.Client(api_key=gemini_key)
-                hist = "".join([f"{m['role']}: {m['content']}\n" for m in chat_history[-6:-1] if m["role"] != "system"])
-                full_text = f"Pichli baat:\n{hist}\nNaya sawal: {ai_prompt}"
-                if uploaded_media:
-                    media_part = (
-                        Image.open(uploaded_media)
-                        if uploaded_media.type.startswith("image")
-                        else types.Part.from_bytes(data=uploaded_media.getvalue(), mime_type=uploaded_media.type)
-                    )
-                    contents_to_send = [media_part, full_text]
-                else:
-                    contents_to_send = [full_text]
-                ai_reply = st.write_stream(stream_gemini(client, contents_to_send, sys_txt))
+            if not gemini_key:
+                st.error("Pehle Settings mein ja kar API Key save karein!")
+                st.stop()
+            client = genai.Client(api_key=gemini_key)
+            hist = "".join([f"{m['role']}: {m['content']}\n" for m in chat_history[-6:-1] if m["role"] != "system"])
+            full_text = f"Pichli baat:\n{hist}\nNaya sawal: {ai_prompt}"
+            if uploaded_media:
+                media_part = (
+                    Image.open(uploaded_media)
+                    if uploaded_media.type.startswith("image")
+                    else types.Part.from_bytes(data=uploaded_media.getvalue(), mime_type=uploaded_media.type)
+                )
+                contents_to_send = [media_part, full_text]
             else:
-                ollama_msgs = chat_history[-10:]
-                ai_reply = st.write_stream(stream_ollama(selected_model, ollama_msgs))
+                contents_to_send = [full_text]
+            ai_reply = st.write_stream(stream_gemini(client, contents_to_send, sys_txt))
 
             chat_history.append({"role": "assistant", "content": ai_reply or ""})
             save_json(ALL_CHATS_FILE, all_chats)
