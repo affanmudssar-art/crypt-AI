@@ -41,24 +41,25 @@ def save_json(path, data):
 
 if not os.path.exists(PROFILE_FILE):
     with st.form("profile_form"):
-        name = st.text_input("Aap ka Naam:")
-        age = st.text_input("Aap ki Age:")
-        birthdate = st.text_input("Birthdate:")
-        extra_info = st.text_area("Mazeed maloomat:")
-        if st.form_submit_button("Profile Save Karein") and name:
-            save_json(PROFILE_FILE, {"name": name, "age": age, "birthdate": birthdate, "extra_info": extra_info})
+        name = st.text_input("Name:")
+        language = st.selectbox("Language:", ["English", "Urdu"])
+        country = st.text_input("Country:")
+        if st.form_submit_button("Start Chat") and name:
+            save_json(PROFILE_FILE, {"name": name, "language": language, "country": country})
             st.rerun()
     st.stop()
 
 profile = load_json(PROFILE_FILE, {})
-user_name = profile["name"]
+user_name = profile.get("name", "User")
+user_lang = profile.get("language", "English")
+user_country = profile.get("country", "")
 saved_api_key = st.secrets.get("GEMINI_API_KEY", "") or load_json(API_FILE, {}).get("gemini_key", "")
 knowledge_list = load_json(KNOWLEDGE_FILE, [])
 all_chats = load_json(ALL_CHATS_FILE, {})
 
 def get_system_text():
     rules = "\n\nUser ne yeh rules sikhaye hain:\n" + "\n".join([f"{i+1}. {x}" for i, x in enumerate(knowledge_list)]) if knowledge_list else ""
-    return f"Tumhara naam crypt AI hai aur tum {user_name} ke pakke dost ho. User info: {profile}. Natural Roman Urdu ya English mein dostana jawab do.{rules}"
+    return f"Tumhara naam crypt AI hai aur tum {user_name} ke pakke dost ho. User ka country: {user_country}. Hamesha {user_lang} language mein dostana jawab do.{rules}"
 
 if not all_chats:
     all_chats[str(int(time.time()))] = {"title": "Nayi Chat", "messages": [{"role": "system", "content": get_system_text()}]}
@@ -120,7 +121,7 @@ with st.sidebar:
                 save_json(KNOWLEDGE_FILE, knowledge_list)
                 st.rerun()
         st.divider()
-        st.caption(f"👤 **{profile['name']}** | Age: {profile['age']} | {profile['birthdate']}")
+        st.caption(f"👤 **{user_name}** | 🌐 {user_lang} | 📍 {user_country}")
         if st.button("✏️ Profile Edit"):
             os.remove(PROFILE_FILE)
             st.rerun()
@@ -133,7 +134,7 @@ else:
     current_chat["messages"].insert(0, {"role": "system", "content": sys_txt})
 
 chat_history = current_chat["messages"]
-st.caption(f"**{current_chat['title']}** | **✨ Cloud Gemini** | Rules: **{len(knowledge_list)}**")
+st.caption(f"**{current_chat['title']}** | **{user_lang}** | Rules: **{len(knowledge_list)}**")
 
 for msg in chat_history:
     if msg["role"] != "system":
@@ -204,3 +205,4 @@ if user_input:
             st.rerun()
         except Exception as e:
             st.error(f"Error: {e}")
+
