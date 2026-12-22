@@ -17,6 +17,9 @@ st.set_page_config(page_title="crypt AI", page_icon="✨", layout="centered")
 
 st.markdown("""
 <style>
+    #MainMenu {visibility: hidden;}
+    footer {visibility: hidden;}
+    header {visibility: hidden;}
     .stApp { background: radial-gradient(circle at top right, #1b0d2e 0%, #07070b 55%, #050508 100%); color: #f3f0f8; }
     [data-testid="stSidebar"] { background-color: #09080e; border-right: 1px solid #2d1b4e; }
     .modern-title { font-size: 2.5rem; font-weight: 800; background: linear-gradient(90deg, #9333ea 0%, #c084fc 50%, #e879f9 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 0px; }
@@ -54,12 +57,13 @@ user_name = profile.get("name", "User")
 user_lang = profile.get("language", "English")
 user_country = profile.get("country", "")
 saved_api_key = st.secrets.get("GEMINI_API_KEY", "") or load_json(API_FILE, {}).get("gemini_key", "")
+admin_password = st.secrets.get("ADMIN_PASS", "affan123")
 knowledge_list = load_json(KNOWLEDGE_FILE, [])
 all_chats = load_json(ALL_CHATS_FILE, {})
 
 def get_system_text():
-    rules = "\n\nUser ne yeh rules sikhaye hain:\n" + "\n".join([f"{i+1}. {x}" for i, x in enumerate(knowledge_list)]) if knowledge_list else ""
-    return f"Tumhara naam crypt AI hai aur tum {user_name} ke pakke dost ho. User ka country: {user_country}. Hamesha {user_lang} language mein dostana jawab do.{rules}"
+    rules = "\n\nOwner ne yeh rules sikhaye hain:\n" + "\n".join([f"{i+1}. {x}" for i, x in enumerate(knowledge_list)]) if knowledge_list else ""
+    return f"Tumhara naam crypt AI hai aur tumhein Affan ne banaya hai (Affan tumhara creator/developer hai). Kabhi bhi OpenAI ya kisi aur ka naam mat lena. Tum {user_name} ke pakke dost ho. User ka country: {user_country}. Hamesha {user_lang} language mein dostana jawab do.{rules}"
 
 if not all_chats:
     all_chats[str(int(time.time()))] = {"title": "Nayi Chat", "messages": [{"role": "system", "content": get_system_text()}]}
@@ -67,6 +71,12 @@ if not all_chats:
 
 if "current_chat_id" not in st.session_state or st.session_state.current_chat_id not in all_chats:
     st.session_state.current_chat_id = list(all_chats.keys())[-1]
+
+if "is_admin" not in st.session_state:
+    st.session_state.is_admin = False
+
+use_web = True
+gemini_key = saved_api_key
 
 with st.sidebar:
     if st.button("➕ New Chat"):
@@ -92,39 +102,49 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
-    with st.expander("⚙️ Settings", expanded=False):
-        gemini_key = saved_api_key
-        if saved_api_key:
-            st.success("✅ API Key Active!")
-            if os.path.exists(API_FILE) and st.button("🔑 Key Badlein"):
-                os.remove(API_FILE)
-                st.rerun()
-        else:
-            nk = st.text_input("Gemini API Key:", type="password")
-            if st.button("💾 Key Save") and nk:
-                save_json(API_FILE, {"gemini_key": nk.strip()})
-                st.rerun()
-            gemini_key = nk
+    st.caption(f"👤 **{user_name}** | 🌐 {user_lang}")
+    if st.button("✏️ Profile Edit"):
+        os.remove(PROFILE_FILE)
+        st.rerun()
 
-        use_web = st.toggle("🌐 Internet Search", value=True)
-        st.divider()
-        new_lesson = st.text_area("AI ko naya rule sikhayein:", placeholder="Jab 'Salam' bolon to 'Walaikum Assalam Boss!' kehna...")
-        if st.button("💾 Seekha Dein") and new_lesson.strip():
-            knowledge_list.append(new_lesson.strip())
-            save_json(KNOWLEDGE_FILE, knowledge_list)
-            st.rerun()
-        for idx, k_item in enumerate(knowledge_list):
-            c1, c2 = st.columns([4, 1])
-            c1.caption(f"{idx+1}. {k_item}")
-            if c2.button("❌", key=f"dk_{idx}"):
-                knowledge_list.pop(idx)
+    st.divider()
+    if not st.session_state.is_admin:
+        with st.expander("🔒 Admin Only"):
+            pwd = st.text_input("Password:", type="password")
+            if st.button("Unlock") and pwd == admin_password:
+                st.session_state.is_admin = True
+                st.rerun()
+    else:
+        with st.expander("⚙️ Admin Settings", expanded=True):
+            if saved_api_key:
+                st.success("✅ API Key Active!")
+                if os.path.exists(API_FILE) and st.button("🔑 Key Badlein"):
+                    os.remove(API_FILE)
+                    st.rerun()
+            else:
+                nk = st.text_input("Gemini API Key:", type="password")
+                if st.button("💾 Key Save") and nk:
+                    save_json(API_FILE, {"gemini_key": nk.strip()})
+                    st.rerun()
+                gemini_key = nk
+
+            use_web = st.toggle("🌐 Internet Search", value=True)
+            st.divider()
+            new_lesson = st.text_area("AI ko naya rule sikhayein:", placeholder="Naya rule likhein...")
+            if st.button("💾 Seekha Dein") and new_lesson.strip():
+                knowledge_list.append(new_lesson.strip())
                 save_json(KNOWLEDGE_FILE, knowledge_list)
                 st.rerun()
-        st.divider()
-        st.caption(f"👤 **{user_name}** | 🌐 {user_lang} | 📍 {user_country}")
-        if st.button("✏️ Profile Edit"):
-            os.remove(PROFILE_FILE)
-            st.rerun()
+            for idx, k_item in enumerate(knowledge_list):
+                c1, c2 = st.columns([4, 1])
+                c1.caption(f"{idx+1}. {k_item}")
+                if c2.button("❌", key=f"dk_{idx}"):
+                    knowledge_list.pop(idx)
+                    save_json(KNOWLEDGE_FILE, knowledge_list)
+                    st.rerun()
+            if st.button("🔒 Lock Admin"):
+                st.session_state.is_admin = False
+                st.rerun()
 
 current_chat = all_chats[st.session_state.current_chat_id]
 sys_txt = get_system_text()
@@ -134,7 +154,7 @@ else:
     current_chat["messages"].insert(0, {"role": "system", "content": sys_txt})
 
 chat_history = current_chat["messages"]
-st.caption(f"**{current_chat['title']}** | **{user_lang}** | Rules: **{len(knowledge_list)}**")
+st.caption(f"**{current_chat['title']}** | **{user_lang}**")
 
 for msg in chat_history:
     if msg["role"] != "system":
@@ -184,7 +204,7 @@ if user_input:
     with st.chat_message("assistant"):
         try:
             if not gemini_key:
-                st.error("Pehle Settings mein ja kar API Key save karein!")
+                st.error("Admin ne abhi API Key set nahi ki!")
                 st.stop()
             client = genai.Client(api_key=gemini_key)
             hist = "".join([f"{m['role']}: {m['content']}\n" for m in chat_history[-6:-1] if m["role"] != "system"])
