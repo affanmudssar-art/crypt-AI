@@ -1,4 +1,5 @@
-streamlit
+ streamlit>=1.51
 google-genai
 ddgs
 pillow
+Authlib>=1.3.2
