@@ -310,6 +310,49 @@ def stream_gemini(client, contents_list, sys_inst):
         if chunk.text:
             yield chunk.text
 
+DAILY_LIMIT = 20
+USAGE_FILE = "usage.json"
+
+def today():
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() + 5 * 3600))  # Pakistan time
+
+def quick_reply(sawal):
+    text = re.sub(r"[^a-z ]", "", sawal.lower()).strip()
+    if text in ("hi", "hii", "hello", "helo", "heloo", "hey", "salam", "assalam o alaikum", "aoa"):
+        return f"Hello {user_name}! Kaise ho? Batao kya madad karoon?"
+    return None
+
+def cache_key(sawal, sys_inst):
+    text = " ".join(sawal.lower().split())
+    # taaza maloomat wale sawal cache nahi hote
+    if re.search(r"\b(aaj|aj|abhi|today|now|latest|news|score|mausam|weather|time|date|price|rate)\b", text):
+        return None
+    return hashlib.sha256(f"{sys_inst}\n{text}".encode()).hexdigest()
+
+def load_usage():
+    return load_json(USAGE_FILE, {}).get(username, {})
+
+def cached_reply(key):
+    item = load_usage().get("cache", {}).get(key) if key else None
+    return item["reply"] if item and time.time() - item["time"] < 24 * 3600 else None
+
+def used_today():
+    data = load_usage()
+    return data.get("count", 0) if data.get("day") == today() else 0
+
+def record_call(key, reply):
+    with users_lock():
+        usage = load_json(USAGE_FILE, {})
+        data = usage.get(username, {})
+        count = data.get("count", 0) if data.get("day") == today() else 0
+        cache = {k: v for k, v in data.get("cache", {}).items() if time.time() - v["time"] < 24 * 3600}
+        if key and reply:
+            cache[key] = {"reply": reply, "time": time.time()}
+        usage[username] = {"day": today(), "count": count + 1, "cache": cache}
+        save_json(USAGE_FILE, usage)
+
+st.sidebar.caption(f"📊 Aaj ke sawal: {used_today()}/{DAILY_LIMIT}")
+
 user_input = st.chat_input(
     f"crypt AI se poochein, {user_name}...",
     accept_file=True,
@@ -331,16 +374,28 @@ if user_input:
                 st.video(uploaded_media)
         st.markdown(user_sawal)
 
-    web_data = internet_se_dhundo(user_sawal) if (use_web and not uploaded_media) else ""
-    ai_prompt = f"Internet data:\n{web_data}\n\nIs ki madad se {user_name} ke sawal ka jawab do: {user_sawal}" if web_data else user_sawal
     chat_history.append({"role": "user", "content": f"📎 [{uploaded_media.name}] {user_sawal}" if uploaded_media else user_sawal})
     save_json(CHATS_FILE, all_chats)
 
+    # Sirf chat ka pehla sawal cache hota hai, taake "aur batao" jaise sawal ghalat jawab na dein
+    key = cache_key(user_sawal, sys_txt) if not uploaded_media and len(chat_history) == 2 else None
+    ready = None if uploaded_media else (quick_reply(user_sawal) or cached_reply(key))
+
     with st.chat_message("assistant"):
+        if ready:
+            st.markdown(ready)
+            chat_history.append({"role": "assistant", "content": ready})
+            save_json(CHATS_FILE, all_chats)
+            st.rerun()
+        if used_today() >= DAILY_LIMIT:
+            st.warning(f"Aaj ki limit ({DAILY_LIMIT} sawal) khatam ho gayi. Kal phir aana!")
+            st.stop()
         try:
             if not gemini_key:
                 st.error("Admin ne abhi API Key set nahi ki!")
                 st.stop()
+            web_data = internet_se_dhundo(user_sawal) if (use_web and not uploaded_media) else ""
+            ai_prompt = f"Internet data:\n{web_data}\n\nIs ki madad se {user_name} ke sawal ka jawab do: {user_sawal}" if web_data else user_sawal
             client = genai.Client(api_key=gemini_key)
             hist = "".join([f"{m['role']}: {m['content']}\n" for m in chat_history[-6:-1] if m["role"] != "system"])
             full_text = f"Pichli baat:\n{hist}\nNaya sawal: {ai_prompt}"
@@ -355,6 +410,7 @@ if user_input:
                 contents_to_send = [full_text]
             ai_reply = st.write_stream(stream_gemini(client, contents_to_send, sys_txt))
 
+            record_call(key, ai_reply)
             chat_history.append({"role": "assistant", "content": ai_reply or ""})
             save_json(CHATS_FILE, all_chats)
             st.rerun()
