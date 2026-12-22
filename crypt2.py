@@ -3,6 +3,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import threading
 import time
 import streamlit as st
@@ -79,7 +80,68 @@ def check_login(username, password):
     user = load_json(USERS_FILE, {}).get(username)
     return bool(user) and hmac.compare_digest(user["hash"], hash_password(password, user["salt"]))
 
+# Login yaad rakhna: browser mein sirf ek random token save hota hai, password nahi
+REMEMBER_JS = """
+export default function({ data, setStateValue }) {
+    const key = "crypt_ai_token";
+    try {
+        if (data.clear) localStorage.removeItem(key);
+        if (data.save) localStorage.setItem(key, data.save);
+        setStateValue("token", localStorage.getItem(key) || "");
+    } catch (e) {
+        setStateValue("token", "");
+    }
+}
+"""
+remember_login = st.components.v2.component("remember_login", js=REMEMBER_JS)
+
+def token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+def new_token(username):
+    token = secrets.token_urlsafe(32)
+    with users_lock():
+        users = load_json(USERS_FILE, {})
+        tokens = users[username].get("tokens", {})
+        tokens = {h: exp for h, exp in tokens.items() if exp > time.time()}
+        tokens[token_hash(token)] = time.time() + 30 * 24 * 3600
+        users[username]["tokens"] = tokens
+        save_json(USERS_FILE, users)
+    return token
+
+def user_for_token(token):
+    for name, user in load_json(USERS_FILE, {}).items():
+        if user.get("tokens", {}).get(token_hash(token), 0) > time.time():
+            return name
+    return None
+
+def forget_token(username, token):
+    with users_lock():
+        users = load_json(USERS_FILE, {})
+        if username in users:
+            users[username].get("tokens", {}).pop(token_hash(token), None)
+            save_json(USERS_FILE, users)
+
+def log_in(username):
+    st.session_state.pop("forget", None)
+    st.session_state.username = username
+    st.session_state.token = new_token(username)
+    st.rerun()
+
+stored = remember_login(
+    key="remember",
+    data={"save": st.session_state.get("token", ""), "clear": st.session_state.get("forget", False)},
+    on_token_change=lambda: None,
+)
+
 if "username" not in st.session_state:
+    token = getattr(stored, "token", None)
+    if token and not st.session_state.get("forget"):
+        found = user_for_token(token)
+        if found:
+            st.session_state.username = found
+            st.session_state.token = token
+            st.rerun()
     login_tab, signup_tab = st.tabs(["Login", "Naya Account"])
     with login_tab:
         with st.form("login_form"):
@@ -87,8 +149,7 @@ if "username" not in st.session_state:
             p = st.text_input("Password:", type="password")
             if st.form_submit_button("Login"):
                 if check_login(u, p):
-                    st.session_state.username = u
-                    st.rerun()
+                    log_in(u)
                 st.error("Username ya password ghalat hai.")
     with signup_tab:
         with st.form("signup_form"):
@@ -102,8 +163,7 @@ if "username" not in st.session_state:
                 if problem:
                     st.error(problem)
                 else:
-                    st.session_state.username = u
-                    st.rerun()
+                    log_in(u)
     st.stop()
 
 username = st.session_state.username
@@ -176,7 +236,9 @@ with st.sidebar:
                 save_json(USERS_FILE, users)
             st.rerun()
     if st.button("🚪 Logout"):
+        forget_token(username, st.session_state.get("token", ""))
         st.session_state.clear()
+        st.session_state.forget = True
         st.rerun()
 
     st.divider()
@@ -272,6 +334,7 @@ if user_input:
     web_data = internet_se_dhundo(user_sawal) if (use_web and not uploaded_media) else ""
     ai_prompt = f"Internet data:\n{web_data}\n\nIs ki madad se {user_name} ke sawal ka jawab do: {user_sawal}" if web_data else user_sawal
     chat_history.append({"role": "user", "content": f"📎 [{uploaded_media.name}] {user_sawal}" if uploaded_media else user_sawal})
+    save_json(CHATS_FILE, all_chats)
 
     with st.chat_message("assistant"):
         try:
