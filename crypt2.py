@@ -1,4 +1,4 @@
-import json
+ import json
 import os
 import time
 import streamlit as st
@@ -149,7 +149,7 @@ def internet_se_dhundo(sawal):
 
 def stream_gemini(client, contents_list, sys_inst):
     for chunk in client.models.generate_content_stream(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=contents_list,
         config=types.GenerateContentConfig(system_instruction=sys_inst, temperature=0.7),
     ):
@@ -205,4 +205,3 @@ if user_input:
             st.rerun()
         except Exception as e:
             st.error(f"Error: {e}")
-
