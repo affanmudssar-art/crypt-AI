@@ -6,6 +6,8 @@ import re
 import secrets
 import threading
 import time
+import urllib.parse
+import urllib.request
 import streamlit as st
 from ddgs import DDGS
 from google import genai
@@ -40,13 +42,35 @@ st.markdown('<p class="modern-title">✨ crypt AI</p>', unsafe_allow_html=True)
 def t(english, urdu):
     return urdu if st.session_state.get("lang") == "Urdu" else english
 
+# Database: Secrets mein SUPABASE_URL aur SUPABASE_KEY hon to data Supabase mein, warna local files
+def db_request(query, body=None):
+    url, key = get_secret("SUPABASE_URL"), get_secret("SUPABASE_KEY")
+    headers = {"apikey": key, "Content-Type": "application/json", "Prefer": "resolution=merge-duplicates"}
+    if key.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {key}"
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(f"{url.rstrip('/')}/rest/v1/app_data{query}", data=data, headers=headers)
+    with urllib.request.urlopen(req, timeout=15) as res:
+        text = res.read()
+    return json.loads(text) if text else None
+
+def use_db(path):
+    return path != API_FILE and bool(get_secret("SUPABASE_URL") and get_secret("SUPABASE_KEY"))
+
 def load_json(path, default):
+    if use_db(path):
+        # error par default wapas nahi karte, warna purana data overwrite ho sakta hai
+        rows = db_request("?select=value&name=eq." + urllib.parse.quote(path, safe=""))
+        return rows[0]["value"] if rows else default
     if not os.path.exists(path):
         return default
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
 
 def save_json(path, data):
+    if use_db(path):
+        db_request("?on_conflict=name", {"name": path, "value": data})
+        return
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=4)
 
