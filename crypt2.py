@@ -1,9 +1,7 @@
 import hashlib
-import hmac
 import json
 import os
 import re
-import secrets
 import threading
 import time
 import urllib.parse
@@ -84,120 +82,33 @@ def get_secret(name):
 def users_lock():
     return threading.Lock()
 
-def hash_password(password, salt):
-    return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 200_000).hex()
+COUNTRIES = {"Asia/Karachi": "Pakistan", "Asia/Kolkata": "India", "Asia/Calcutta": "India", "Asia/Dubai": "UAE", "Asia/Riyadh": "Saudi Arabia", "Europe/London": "United Kingdom", "Asia/Dhaka": "Bangladesh"}
 
-def signup(username, password, name, language, country):
-    if not re.fullmatch(r"[a-z0-9_]{3,20}", username):
-        return t("Username must be 3-20 characters (a-z, 0-9, _ only).", "Username 3-20 characters ka ho (sirf a-z, 0-9, _).")
-    if len(password) < 6:
-        return t("Password must be at least 6 characters.", "Password kam az kam 6 characters ka ho.")
-    if not name.strip():
-        return t("Please enter your name.", "Apna naam likhein.")
-    with users_lock():
-        users = load_json(USERS_FILE, {})
-        if username in users:
-            return t("This username is already taken.", "Ye username pehle se liya hua hai.")
-        salt = os.urandom(16).hex()
-        users[username] = {"salt": salt, "hash": hash_password(password, salt), "name": name.strip(), "language": language, "country": country.strip()}
-        save_json(USERS_FILE, users)
-    return ""
+def auto_language():
+    return "Urdu" if (st.context.locale or "").lower().startswith("ur") else "English"
 
-def check_login(username, password):
-    user = load_json(USERS_FILE, {}).get(username)
-    return bool(user) and hmac.compare_digest(user["hash"], hash_password(password, user["salt"]))
+def auto_country():
+    return COUNTRIES.get(st.context.timezone, "")
 
-# Login yaad rakhna: browser mein sirf ek random token save hota hai, password nahi
-REMEMBER_JS = """
-export default function({ data, setStateValue }) {
-    const key = "crypt_ai_token";
-    try {
-        if (data.clear) localStorage.removeItem(key);
-        if (data.save) localStorage.setItem(key, data.save);
-        setStateValue("token", localStorage.getItem(key) || "");
-    } catch (e) {
-        setStateValue("token", "");
-    }
-}
-"""
-remember_login = st.components.v2.component("remember_login", js=REMEMBER_JS)
-
-def token_hash(token):
-    return hashlib.sha256(token.encode()).hexdigest()
-
-def new_token(username):
-    token = secrets.token_urlsafe(32)
-    with users_lock():
-        users = load_json(USERS_FILE, {})
-        tokens = users[username].get("tokens", {})
-        tokens = {h: exp for h, exp in tokens.items() if exp > time.time()}
-        tokens[token_hash(token)] = time.time() + 30 * 24 * 3600
-        users[username]["tokens"] = tokens
-        save_json(USERS_FILE, users)
-    return token
-
-def user_for_token(token):
-    for name, user in load_json(USERS_FILE, {}).items():
-        if user.get("tokens", {}).get(token_hash(token), 0) > time.time():
-            return name
-    return None
-
-def forget_token(username, token):
-    with users_lock():
-        users = load_json(USERS_FILE, {})
-        if username in users:
-            users[username].get("tokens", {}).pop(token_hash(token), None)
-            save_json(USERS_FILE, users)
-
-def log_in(username):
-    st.session_state.pop("forget", None)
-    st.session_state.username = username
-    st.session_state.token = new_token(username)
-    st.rerun()
-
-stored = remember_login(
-    key="remember",
-    data={"save": st.session_state.get("token", ""), "clear": st.session_state.get("forget", False)},
-    on_token_change=lambda: None,
-)
-
-if "username" not in st.session_state:
-    token = getattr(stored, "token", None)
-    if token and not st.session_state.get("forget"):
-        found = user_for_token(token)
-        if found:
-            st.session_state.username = found
-            st.session_state.token = token
-            st.rerun()
-    st.selectbox("Language / Zaban:", ["English", "Urdu"], key="lang")
-    login_tab, signup_tab = st.tabs([t("Login", "Login"), t("New Account", "Naya Account")])
-    with login_tab:
-        with st.form("login_form"):
-            u = st.text_input(t("Username:", "Username:")).strip().lower()
-            p = st.text_input("Password:", type="password")
-            if st.form_submit_button("Login"):
-                if check_login(u, p):
-                    log_in(u)
-                st.error(t("Wrong username or password.", "Username ya password ghalat hai."))
-    with signup_tab:
-        with st.form("signup_form"):
-            u = st.text_input(t("New username:", "Naya Username:")).strip().lower()
-            p = st.text_input(t("New password:", "Naya Password:"), type="password")
-            name = st.text_input(t("Name:", "Naam:"))
-            country = st.text_input(t("Country:", "Mulk:"))
-            if st.form_submit_button(t("Create account", "Account Banayein")):
-                problem = signup(u, p, name, st.session_state.lang, country)
-                if problem:
-                    st.error(problem)
-                else:
-                    log_in(u)
+# Gmail (Google) se login: password app ke paas aata hi nahi
+if not st.user.is_logged_in:
+    st.session_state.lang = auto_language()
+    st.button(t("Continue with Google", "Google se login karein"), on_click=st.login)
     st.stop()
 
-username = st.session_state.username
+username = "g_" + hashlib.sha256(st.user.email.lower().encode()).hexdigest()[:24]
 profile = load_json(USERS_FILE, {}).get(username)
 if profile is None:
-    st.session_state.clear()
-    st.rerun()
+    st.session_state.lang = auto_language()
+    with st.form("name_form"):
+        name = st.text_input(t("Your name:", "Aap ka naam:"), value=st.user.get("given_name", ""))
+        if st.form_submit_button(t("Start", "Shuru karein")) and name.strip():
+            with users_lock():
+                users = load_json(USERS_FILE, {})
+                users[username] = {"name": name.strip(), "language": st.session_state.lang, "country": auto_country()}
+                save_json(USERS_FILE, users)
+            st.rerun()
+    st.stop()
 
 os.makedirs(CHATS_DIR, exist_ok=True)
 CHATS_FILE = os.path.join(CHATS_DIR, f"{username}.json")
@@ -269,10 +180,8 @@ with st.sidebar:
                 save_json(USERS_FILE, users)
             st.rerun()
     if st.button(t("🚪 Log out", "🚪 Logout")):
-        forget_token(username, st.session_state.get("token", ""))
         st.session_state.clear()
-        st.session_state.forget = True
-        st.rerun()
+        st.logout()
 
     st.divider()
     if not st.session_state.is_admin:
