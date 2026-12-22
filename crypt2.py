@@ -37,6 +37,9 @@ st.markdown("""
 
 st.markdown('<p class="modern-title">✨ crypt AI</p>', unsafe_allow_html=True)
 
+def t(english, urdu):
+    return urdu if st.session_state.get("lang") == "Urdu" else english
+
 def load_json(path, default):
     if not os.path.exists(path):
         return default
@@ -62,15 +65,15 @@ def hash_password(password, salt):
 
 def signup(username, password, name, language, country):
     if not re.fullmatch(r"[a-z0-9_]{3,20}", username):
-        return "Username 3-20 characters ka ho (sirf a-z, 0-9, _)."
+        return t("Username must be 3-20 characters (a-z, 0-9, _ only).", "Username 3-20 characters ka ho (sirf a-z, 0-9, _).")
     if len(password) < 6:
-        return "Password kam az kam 6 characters ka ho."
+        return t("Password must be at least 6 characters.", "Password kam az kam 6 characters ka ho.")
     if not name.strip():
-        return "Apna naam likhein."
+        return t("Please enter your name.", "Apna naam likhein.")
     with users_lock():
         users = load_json(USERS_FILE, {})
         if username in users:
-            return "Ye username pehle se liya hua hai."
+            return t("This username is already taken.", "Ye username pehle se liya hua hai.")
         salt = os.urandom(16).hex()
         users[username] = {"salt": salt, "hash": hash_password(password, salt), "name": name.strip(), "language": language, "country": country.strip()}
         save_json(USERS_FILE, users)
@@ -142,24 +145,24 @@ if "username" not in st.session_state:
             st.session_state.username = found
             st.session_state.token = token
             st.rerun()
-    login_tab, signup_tab = st.tabs(["Login", "Naya Account"])
+    st.selectbox("Language / Zaban:", ["English", "Urdu"], key="lang")
+    login_tab, signup_tab = st.tabs([t("Login", "Login"), t("New Account", "Naya Account")])
     with login_tab:
         with st.form("login_form"):
-            u = st.text_input("Username:").strip().lower()
+            u = st.text_input(t("Username:", "Username:")).strip().lower()
             p = st.text_input("Password:", type="password")
             if st.form_submit_button("Login"):
                 if check_login(u, p):
                     log_in(u)
-                st.error("Username ya password ghalat hai.")
+                st.error(t("Wrong username or password.", "Username ya password ghalat hai."))
     with signup_tab:
         with st.form("signup_form"):
-            u = st.text_input("Naya Username:").strip().lower()
-            p = st.text_input("Naya Password:", type="password")
-            name = st.text_input("Name:")
-            language = st.selectbox("Language:", ["English", "Urdu"])
-            country = st.text_input("Country:")
-            if st.form_submit_button("Account Banayein"):
-                problem = signup(u, p, name, language, country)
+            u = st.text_input(t("New username:", "Naya Username:")).strip().lower()
+            p = st.text_input(t("New password:", "Naya Password:"), type="password")
+            name = st.text_input(t("Name:", "Naam:"))
+            country = st.text_input(t("Country:", "Mulk:"))
+            if st.form_submit_button(t("Create account", "Account Banayein")):
+                problem = signup(u, p, name, st.session_state.lang, country)
                 if problem:
                     st.error(problem)
                 else:
@@ -177,15 +180,20 @@ CHATS_FILE = os.path.join(CHATS_DIR, f"{username}.json")
 
 user_name = profile.get("name", "User")
 user_lang = profile.get("language", "English")
+st.session_state.lang = user_lang
 user_country = profile.get("country", "")
 saved_api_key = get_secret("GEMINI_API_KEY") or load_json(API_FILE, {}).get("gemini_key", "")
 admin_password = get_secret("ADMIN_PASS")
 knowledge_list = load_json(KNOWLEDGE_FILE, [])
 all_chats = load_json(CHATS_FILE, {})
 
+def show_title(title):
+    return t("New Chat", "Nayi Chat") if title == "Nayi Chat" else title
+
 def get_system_text():
-    rules = "\n\nOwner ne yeh rules sikhaye hain:\n" + "\n".join([f"{i+1}. {x}" for i, x in enumerate(knowledge_list)]) if knowledge_list else ""
-    return f"Tumhara naam crypt AI hai aur tumhein Affan ne banaya hai (Affan tumhara creator/developer hai). Kabhi bhi OpenAI ya kisi aur ka naam mat lena. Tum {user_name} ke pakke dost ho. User ka country: {user_country}. Hamesha {user_lang} language mein dostana jawab do.{rules}"
+    rules = "\n\nRules taught by the owner:\n" + "\n".join([f"{i+1}. {x}" for i, x in enumerate(knowledge_list)]) if knowledge_list else ""
+    language = "Roman Urdu (Urdu written in English letters)" if user_lang == "Urdu" else "English"
+    return f"Your name is crypt AI and Affan made you (Affan is your creator/developer). Never mention OpenAI or any other company. Be a friendly helper to {user_name}. User's country: {user_country}.{rules}\n\nIMPORTANT: Always reply ONLY in {language}, even if the user writes in another language or earlier messages use another language."
 
 if not all_chats:
     all_chats[str(time.time_ns())] = {"title": "Nayi Chat", "messages": [{"role": "system", "content": get_system_text()}]}
@@ -201,21 +209,22 @@ use_web = True
 gemini_key = saved_api_key
 
 with st.sidebar:
-    if st.button("➕ New Chat"):
+    if st.button(t("➕ New Chat", "➕ Nayi Chat")):
         nid = str(time.time_ns())
         all_chats[nid] = {"title": "Nayi Chat", "messages": [{"role": "system", "content": get_system_text()}]}
         save_json(CHATS_FILE, all_chats)
         st.session_state.current_chat_id = nid
         st.rerun()
 
-    st.subheader("💬 Chats")
+    st.subheader(t("💬 Chats", "💬 Chats"))
     for cid in reversed(list(all_chats.keys())):
-        lbl = f"🟣 {all_chats[cid]['title']}" if cid == st.session_state.current_chat_id else f"⚫ {all_chats[cid]['title']}"
+        title = show_title(all_chats[cid]["title"])
+        lbl = f"🟣 {title}" if cid == st.session_state.current_chat_id else f"⚫ {title}"
         if st.button(lbl, key=f"c_{cid}"):
             st.session_state.current_chat_id = cid
             st.rerun()
 
-    if st.button("🗑️ Chat Delete Karein"):
+    if st.button(t("🗑️ Delete chat", "🗑️ Chat Delete Karein")):
         del all_chats[st.session_state.current_chat_id]
         if not all_chats:
             all_chats[str(time.time_ns())] = {"title": "Nayi Chat", "messages": [{"role": "system", "content": get_system_text()}]}
@@ -225,17 +234,17 @@ with st.sidebar:
 
     st.divider()
     st.caption(f"👤 **{user_name}** | 🌐 {user_lang}")
-    with st.expander("✏️ Profile Edit"):
-        new_name = st.text_input("Name:", value=user_name)
-        new_lang = st.selectbox("Language:", ["English", "Urdu"], index=1 if user_lang == "Urdu" else 0)
-        new_country = st.text_input("Country:", value=user_country)
-        if st.button("💾 Profile Save") and new_name.strip():
+    with st.expander(t("✏️ Edit profile", "✏️ Profile Edit")):
+        new_name = st.text_input(t("Name:", "Naam:"), value=user_name)
+        new_lang = st.selectbox(t("Language:", "Zaban:"), ["English", "Urdu"], index=1 if user_lang == "Urdu" else 0)
+        new_country = st.text_input(t("Country:", "Mulk:"), value=user_country)
+        if st.button(t("💾 Save profile", "💾 Profile Save")) and new_name.strip():
             with users_lock():
                 users = load_json(USERS_FILE, {})
                 users[username].update({"name": new_name.strip(), "language": new_lang, "country": new_country.strip()})
                 save_json(USERS_FILE, users)
             st.rerun()
-    if st.button("🚪 Logout"):
+    if st.button(t("🚪 Log out", "🚪 Logout")):
         forget_token(username, st.session_state.get("token", ""))
         st.session_state.clear()
         st.session_state.forget = True
@@ -243,29 +252,29 @@ with st.sidebar:
 
     st.divider()
     if not st.session_state.is_admin:
-        with st.expander("🔒 Admin Only"):
-            pwd = st.text_input("Password:", type="password")
-            if st.button("Unlock") and admin_password and pwd == admin_password:
+        with st.expander(t("🔒 Admin only", "🔒 Admin Only")):
+            pwd = st.text_input(t("Password:", "Password:"), type="password")
+            if st.button(t("Unlock", "Kholein")) and admin_password and pwd == admin_password:
                 st.session_state.is_admin = True
                 st.rerun()
     else:
-        with st.expander("⚙️ Admin Settings", expanded=True):
+        with st.expander(t("⚙️ Admin settings", "⚙️ Admin Settings"), expanded=True):
             if saved_api_key:
-                st.success("✅ API Key Active!")
-                if os.path.exists(API_FILE) and st.button("🔑 Key Badlein"):
+                st.success(t("✅ API key saved", "✅ API Key Active!"))
+                if os.path.exists(API_FILE) and st.button(t("🔑 Change key", "🔑 Key Badlein")):
                     os.remove(API_FILE)
                     st.rerun()
             else:
                 nk = st.text_input("Gemini API Key:", type="password")
-                if st.button("💾 Key Save") and nk:
+                if st.button(t("💾 Save key", "💾 Key Save")) and nk:
                     save_json(API_FILE, {"gemini_key": nk.strip()})
                     st.rerun()
                 gemini_key = nk
 
-            use_web = st.toggle("🌐 Internet Search", value=True)
+            use_web = st.toggle(t("🌐 Internet search", "🌐 Internet Search"), value=True)
             st.divider()
-            new_lesson = st.text_area("AI ko naya rule sikhayein:", placeholder="Naya rule likhein...")
-            if st.button("💾 Seekha Dein") and new_lesson.strip():
+            new_lesson = st.text_area(t("Teach the AI a new rule:", "AI ko naya rule sikhayein:"), placeholder=t("Write a new rule...", "Naya rule likhein..."))
+            if st.button(t("💾 Teach", "💾 Seekha Dein")) and new_lesson.strip():
                 knowledge_list.append(new_lesson.strip())
                 save_json(KNOWLEDGE_FILE, knowledge_list)
                 st.rerun()
@@ -276,7 +285,7 @@ with st.sidebar:
                     knowledge_list.pop(idx)
                     save_json(KNOWLEDGE_FILE, knowledge_list)
                     st.rerun()
-            if st.button("🔒 Lock Admin"):
+            if st.button(t("🔒 Lock admin", "🔒 Lock Admin")):
                 st.session_state.is_admin = False
                 st.rerun()
 
@@ -288,7 +297,7 @@ else:
     current_chat["messages"].insert(0, {"role": "system", "content": sys_txt})
 
 chat_history = current_chat["messages"]
-st.caption(f"**{current_chat['title']}** | **{user_lang}**")
+st.caption(f"**{show_title(current_chat['title'])}** | **{user_lang}**")
 
 for msg in chat_history:
     if msg["role"] != "system":
@@ -319,7 +328,7 @@ def today():
 def quick_reply(sawal):
     text = re.sub(r"[^a-z ]", "", sawal.lower()).strip()
     if text in ("hi", "hii", "hello", "helo", "heloo", "hey", "salam", "assalam o alaikum", "aoa"):
-        return f"Hello {user_name}! Kaise ho? Batao kya madad karoon?"
+        return t(f"Hello {user_name}! How are you? How can I help?", f"Hello {user_name}! Kaise ho? Batao kya madad karoon?")
     return None
 
 def cache_key(sawal, sys_inst):
@@ -351,16 +360,16 @@ def record_call(key, reply):
         usage[username] = {"day": today(), "count": count + 1, "cache": cache}
         save_json(USAGE_FILE, usage)
 
-st.sidebar.caption(f"📊 Aaj ke sawal: {used_today()}/{DAILY_LIMIT}")
+st.sidebar.caption(t(f"📊 Questions today: {used_today()}/{DAILY_LIMIT}", f"📊 Aaj ke sawal: {used_today()}/{DAILY_LIMIT}"))
 
 user_input = st.chat_input(
-    f"crypt AI se poochein, {user_name}...",
+    t(f"Ask crypt AI, {user_name}...", f"crypt AI se poochein, {user_name}..."),
     accept_file=True,
     file_type=["png", "jpg", "jpeg", "webp", "mp4", "mov"],
 )
 
 if user_input:
-    user_sawal = user_input.text or "Is file ke baare mein batao"
+    user_sawal = user_input.text or t("Tell me about this file", "Is file ke baare mein batao")
     uploaded_media = user_input.files[0] if user_input.files else None
 
     if current_chat["title"] == "Nayi Chat":
@@ -388,17 +397,17 @@ if user_input:
             save_json(CHATS_FILE, all_chats)
             st.rerun()
         if used_today() >= DAILY_LIMIT:
-            st.warning(f"Aaj ki limit ({DAILY_LIMIT} sawal) khatam ho gayi. Kal phir aana!")
+            st.warning(t(f"You have used all {DAILY_LIMIT} questions for today. Come back tomorrow!", f"Aaj ki limit ({DAILY_LIMIT} sawal) khatam ho gayi. Kal phir aana!"))
             st.stop()
         try:
             if not gemini_key:
-                st.error("Admin ne abhi API Key set nahi ki!")
+                st.error(t("The admin has not set an API key yet!", "Admin ne abhi API Key set nahi ki!"))
                 st.stop()
             web_data = internet_se_dhundo(user_sawal) if (use_web and not uploaded_media) else ""
-            ai_prompt = f"Internet data:\n{web_data}\n\nIs ki madad se {user_name} ke sawal ka jawab do: {user_sawal}" if web_data else user_sawal
+            ai_prompt = f"Internet data:\n{web_data}\n\nUse this to answer the question from {user_name}: {user_sawal}" if web_data else user_sawal
             client = genai.Client(api_key=gemini_key)
             hist = "".join([f"{m['role']}: {m['content']}\n" for m in chat_history[-6:-1] if m["role"] != "system"])
-            full_text = f"Pichli baat:\n{hist}\nNaya sawal: {ai_prompt}"
+            full_text = f"Previous conversation:\n{hist}\nNew question: {ai_prompt}"
             if uploaded_media:
                 media_part = (
                     Image.open(uploaded_media)
