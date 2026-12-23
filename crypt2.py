@@ -24,7 +24,8 @@ st.markdown("""
 <style>
     #MainMenu {visibility: hidden;}
     footer {visibility: hidden;}
-    header {visibility: hidden;}
+    [data-testid="stHeader"] { background: transparent; }
+    [data-testid="stToolbarActions"], .stAppDeployButton, [data-testid="stDecoration"] { display: none; }
     .stApp { background: radial-gradient(circle at top right, #1b0d2e 0%, #07070b 55%, #050508 100%); color: #f3f0f8; }
     [data-testid="stSidebar"] { background-color: #09080e; border-right: 1px solid #2d1b4e; }
     .modern-title { font-size: 2.5rem; font-weight: 800; background: linear-gradient(90deg, #9333ea 0%, #c084fc 50%, #e879f9 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 0px; }
@@ -137,7 +138,15 @@ if not all_chats:
     all_chats[str(time.time_ns())] = {"title": "Nayi Chat", "messages": [{"role": "system", "content": get_system_text()}]}
     save_json(CHATS_FILE, all_chats)
 
-if "current_chat_id" not in st.session_state or st.session_state.current_chat_id not in all_chats:
+if "current_chat_id" not in st.session_state:
+    last = list(all_chats.keys())[-1]
+    # pichli chat khali hai to wahi istamal karo, warna history khali chats se bhar jayegi
+    if any(m["role"] != "system" for m in all_chats[last]["messages"]):
+        last = str(time.time_ns())
+        all_chats[last] = {"title": "Nayi Chat", "messages": [{"role": "system", "content": get_system_text()}]}
+        save_json(CHATS_FILE, all_chats)
+    st.session_state.current_chat_id = last
+if st.session_state.current_chat_id not in all_chats:
     st.session_state.current_chat_id = list(all_chats.keys())[-1]
 
 if "is_admin" not in st.session_state:
