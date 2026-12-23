@@ -41,6 +41,52 @@ st.markdown('<p class="modern-title">✨ crypt AI</p>', unsafe_allow_html=True)
 def t(english, urdu):
     return urdu if st.session_state.get("lang") == "Urdu" else english
 
+def get_secret(name):
+    try:
+        return st.secrets.get(name, "")
+    except FileNotFoundError:
+        return ""
+
+# --- Admin-only alert helpers (Discord Webhook + Optional Telegram) ---
+def _post_alert_async(text):
+    def _worker():
+        webhook = get_secret("ADMIN_DISCORD_WEBHOOK") or get_secret("DISCORD_WEBHOOK")
+        if webhook:
+            try:
+                req = urllib.request.Request(
+                    webhook,
+                    data=json.dumps({"content": text[:1950]}).encode(),
+                    headers={"Content-Type": "application/json", "User-Agent": "crypt-ai/1.0"},
+                )
+                urllib.request.urlopen(req, timeout=5).read()
+            except Exception:
+                pass
+        tg_token = get_secret("ADMIN_TG_BOT_TOKEN")
+        tg_chat = get_secret("ADMIN_TG_CHAT_ID")
+        if tg_token and tg_chat:
+            try:
+                url = f"https://api.telegram.org/bot{tg_token}/sendMessage"
+                payload = urllib.parse.urlencode({"chat_id": tg_chat, "text": text[:4000]}).encode()
+                urllib.request.urlopen(urllib.request.Request(url, data=payload), timeout=5).read()
+            except Exception:
+                pass
+    threading.Thread(target=_worker, daemon=True).start()
+
+def detect_location(fallback_country=""):
+    try:
+        req = urllib.request.Request("https://ipwho.is/", headers={"User-Agent": "crypt-ai/1.0"})
+        with urllib.request.urlopen(req, timeout=3) as res:
+            data = json.loads(res.read().decode())
+        if data.get("success"):
+            city = data.get("city") or "Unknown city"
+            region = data.get("region") or ""
+            country = data.get("country") or fallback_country or "Unknown country"
+            loc = f"{city}, {region}, {country}" if region else f"{city}, {country}"
+            return loc, country
+    except Exception:
+        pass
+    return (fallback_country or "Unknown location"), (fallback_country or "Unknown country")
+
 # Database: Secrets mein SUPABASE_URL aur SUPABASE_KEY hon to data Supabase mein, warna local files
 def db_request(query, body=None):
     url, key = get_secret("SUPABASE_URL"), get_secret("SUPABASE_KEY")
@@ -58,7 +104,6 @@ def use_db(path):
 
 def load_json(path, default):
     if use_db(path):
-        # error par default wapas nahi karte, warna purana data overwrite ho sakta hai
         rows = db_request("?select=value&name=eq." + urllib.parse.quote(path, safe=""))
         return rows[0]["value"] if rows else default
     if not os.path.exists(path):
@@ -73,12 +118,6 @@ def save_json(path, data):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=4)
 
-def get_secret(name):
-    try:
-        return st.secrets.get(name, "")
-    except FileNotFoundError:
-        return ""
-
 @st.cache_resource
 def users_lock():
     return threading.Lock()
@@ -91,6 +130,21 @@ def auto_language():
 def auto_country():
     return COUNTRIES.get(st.context.timezone, "")
 
+def today_pkt():
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() + 5 * 3600))
+
+def now_pkt():
+    return time.strftime("%Y-%m-%d %H:%M:%S PKT", time.gmtime(time.time() + 5 * 3600))
+
+# --- Visitor alert (sirf admin webhook/telegram ko, har session mein 1 bar) ---
+if "admin_visit_notified" not in st.session_state:
+    st.session_state.admin_visit_notified = True
+    loc_str, _ = detect_location(auto_country())
+    status = "Logged in" if st.user.is_logged_in else "Guest / Sign-in screen"
+    _post_alert_async(
+        f"👀 **crypt AI Opened**\nStatus: {status}\nLocation: {loc_str}\nTime: {now_pkt()}"
+    )
+
 # Gmail (Google) se login: password app ke paas aata hi nahi
 if not st.user.is_logged_in:
     st.session_state.lang = auto_language()
@@ -100,15 +154,56 @@ if not st.user.is_logged_in:
     st.stop()
 
 username = "g_" + hashlib.sha256(st.user.email.lower().encode()).hexdigest()[:24]
-profile = load_json(USERS_FILE, {}).get(username)
+users_all = load_json(USERS_FILE, {})
+profile = users_all.get(username)
+
+# --- Login tracking & admin-only login alert ---
+if "admin_login_notified" not in st.session_state:
+    st.session_state.admin_login_notified = True
+    loc_str, detected_country = detect_location((profile or {}).get("country") or auto_country())
+    with users_lock():
+        users_db = load_json(USERS_FILE, {})
+        existing = users_db.get(username, {})
+        login_count = int(existing.get("login_count", 0)) + 1
+        existing.update({
+            "email": st.user.email,
+            "last_login": now_pkt(),
+            "last_location": loc_str,
+            "login_count": login_count,
+        })
+        if "country" not in existing and detected_country:
+            existing["country"] = detected_country
+        users_db[username] = existing
+        save_json(USERS_FILE, users_db)
+        total_users = len(users_db)
+        total_logins = sum(int(u.get("login_count", 0)) for u in users_db.values())
+    _post_alert_async(
+        f"✅ **crypt AI Login**\n"
+        f"User: {st.user.email} ({existing.get('name') or st.user.get('given_name', 'New')})\n"
+        f"Location: {loc_str}\n"
+        f"User logins: {login_count} | Total users: {total_users} | Total logins: {total_logins}\n"
+        f"Time: {now_pkt()}"
+    )
+
 if profile is None:
     st.session_state.lang = auto_language()
     with st.form("name_form"):
         name = st.text_input(t("Your name:", "Aap ka naam:"), value=st.user.get("given_name", ""))
         if st.form_submit_button(t("Start", "Shuru karein")) and name.strip():
+            loc_str, detected_country = detect_location(auto_country())
             with users_lock():
                 users = load_json(USERS_FILE, {})
-                users[username] = {"name": name.strip(), "language": st.session_state.lang, "country": auto_country()}
+                prev = users.get(username, {})
+                users[username] = {
+                    **prev,
+                    "email": st.user.email,
+                    "name": name.strip(),
+                    "language": st.session_state.lang,
+                    "country": detected_country or auto_country(),
+                    "last_location": loc_str,
+                    "login_count": max(1, int(prev.get("login_count", 1))),
+                    "last_login": now_pkt(),
+                }
                 save_json(USERS_FILE, users)
             st.rerun()
     st.stop()
@@ -140,7 +235,6 @@ if not all_chats:
 
 if "current_chat_id" not in st.session_state:
     last = list(all_chats.keys())[-1]
-    # pichli chat khali hai to wahi istamal karo, warna history khali chats se bhar jayegi
     if any(m["role"] != "system" for m in all_chats[last]["messages"]):
         last = str(time.time_ns())
         all_chats[last] = {"title": "Nayi Chat", "messages": [{"role": "system", "content": get_system_text()}]}
@@ -218,6 +312,18 @@ with st.sidebar:
                 st.rerun()
     else:
         with st.expander(t("⚙️ Admin settings", "⚙️ Admin Settings"), expanded=True):
+            users_summary = load_json(USERS_FILE, {})
+            total_u = len(users_summary)
+            total_l = sum(int(u.get("login_count", 0)) for u in users_summary.values())
+            st.metric(t("Total Users", "Kul Users"), total_u)
+            st.metric(t("Total Logins", "Kul Logins"), total_l)
+            for uid, udata in list(users_summary.items())[-10:]:
+                st.caption(
+                    f"• {udata.get('email', uid)} | {udata.get('last_location', 'N/A')} | "
+                    f"Logins: {udata.get('login_count', 0)} | {udata.get('last_login', '')}"
+                )
+            st.divider()
+
             if saved_api_key:
                 st.success(t("✅ API key saved", "✅ API Key Active!"))
                 if os.path.exists(API_FILE) and st.button(t("🔑 Change key", "🔑 Key Badlein")):
@@ -279,8 +385,8 @@ def internet_se_dhundo(sawal):
     except Exception:
         return ""
 
-FAST_MODEL = "gemini-3.5-flash-lite"   # aam baat cheet
-SMART_MODEL = "gemini-3.8-flash"       # mushkil kaam
+FAST_MODEL = "gemini-3.5-flash-lite"
+SMART_MODEL = "gemini-3.8-flash"
 
 def pick_model(sawal, has_media):
     hard = r"\b(code|coding|python|error|bug|html|javascript|math|solve|equation|explain|samjhao|samjha|essay|plan|compare|why|kyun|kion)\b"
@@ -300,7 +406,6 @@ def stream_gemini(client, contents_list, sys_inst, model):
                 started = True
                 yield chunk.text
     except Exception:
-        # bara model fail ho (limit ya busy) to chhote model se jawab do
         if started or model == FAST_MODEL:
             raise
         yield from stream_gemini(client, contents_list, sys_inst, FAST_MODEL)
@@ -315,8 +420,6 @@ def ask_groq(key, sys_inst, prompt):
         return json.loads(res.read())["choices"][0]["message"]["content"]
 
 def get_answer(contents, sys_inst, model, prompt, has_media):
-    # aasan sawal: Groq (Gemini ka quota bachta hai). Mushkil, tasveer, video: Gemini.
-    # jo fail ho, doosra jawab deta hai
     can_use_groq = bool(groq_key) and not has_media
     if can_use_groq and (model == FAST_MODEL or not gemini_key):
         try:
@@ -340,9 +443,6 @@ def get_answer(contents, sys_inst, model, prompt, has_media):
 DAILY_LIMIT = 30
 USAGE_FILE = "usage.json"
 
-def today():
-    return time.strftime("%Y-%m-%d", time.gmtime(time.time() + 5 * 3600))  # Pakistan time
-
 def quick_reply(sawal):
     text = re.sub(r"[^a-z ]", "", sawal.lower()).strip()
     if text in ("hi", "hii", "hello", "helo", "heloo", "hey", "salam", "assalam o alaikum", "aoa"):
@@ -351,7 +451,6 @@ def quick_reply(sawal):
 
 def cache_key(sawal, sys_inst):
     text = " ".join(sawal.lower().split())
-    # taaza maloomat wale sawal cache nahi hote
     if re.search(r"\b(aaj|aj|abhi|today|now|latest|news|score|mausam|weather|time|date|price|rate)\b", text):
         return None
     return hashlib.sha256(f"{sys_inst}\n{text}".encode()).hexdigest()
@@ -365,17 +464,17 @@ def cached_reply(key):
 
 def used_today():
     data = load_usage()
-    return data.get("count", 0) if data.get("day") == today() else 0
+    return data.get("count", 0) if data.get("day") == today_pkt() else 0
 
 def record_call(key, reply):
     with users_lock():
         usage = load_json(USAGE_FILE, {})
         data = usage.get(username, {})
-        count = data.get("count", 0) if data.get("day") == today() else 0
+        count = data.get("count", 0) if data.get("day") == today_pkt() else 0
         cache = {k: v for k, v in data.get("cache", {}).items() if time.time() - v["time"] < 24 * 3600}
         if key and reply:
             cache[key] = {"reply": reply, "time": time.time()}
-        usage[username] = {"day": today(), "count": count + 1, "cache": cache}
+        usage[username] = {"day": today_pkt(), "count": count + 1, "cache": cache}
         save_json(USAGE_FILE, usage)
 
 st.sidebar.caption(t(f"📊 Questions today: {used_today()}/{DAILY_LIMIT}", f"📊 Aaj ke sawal: {used_today()}/{DAILY_LIMIT}"))
@@ -404,7 +503,6 @@ if user_input:
     chat_history.append({"role": "user", "content": f"📎 [{uploaded_media.name}] {user_sawal}" if uploaded_media else user_sawal})
     save_json(CHATS_FILE, all_chats)
 
-    # Sirf chat ka pehla sawal cache hota hai, taake "aur batao" jaise sawal ghalat jawab na dein
     key = cache_key(user_sawal, sys_txt) if not uploaded_media and len(chat_history) == 2 else None
     ready = None if uploaded_media else (quick_reply(user_sawal) or cached_reply(key))
 
