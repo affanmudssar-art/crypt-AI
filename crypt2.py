@@ -120,6 +120,7 @@ user_lang = profile.get("language", "English")
 st.session_state.lang = user_lang
 user_country = profile.get("country", "")
 saved_api_key = get_secret("GEMINI_API_KEY") or load_json(API_FILE, {}).get("gemini_key", "")
+groq_key = get_secret("GROQ_API_KEY") or load_json(API_FILE, {}).get("groq_key", "")
 admin_password = get_secret("ADMIN_PASS")
 knowledge_list = load_json(KNOWLEDGE_FILE, [])
 all_chats = load_json(CHATS_FILE, {})
@@ -203,9 +204,19 @@ with st.sidebar:
             else:
                 nk = st.text_input("Gemini API Key:", type="password")
                 if st.button(t("💾 Save key", "💾 Key Save")) and nk:
-                    save_json(API_FILE, {"gemini_key": nk.strip()})
+                    save_json(API_FILE, {**load_json(API_FILE, {}), "gemini_key": nk.strip()})
                     st.rerun()
                 gemini_key = nk
+
+            if get_secret("GROQ_API_KEY"):
+                st.success(t("✅ Groq key saved (Secrets)", "✅ Groq key save hai (Secrets)"))
+            else:
+                if groq_key:
+                    st.success(t("✅ Groq key saved", "✅ Groq key save hai"))
+                gk = st.text_input("Groq API Key:", type="password")
+                if st.button(t("💾 Save Groq key", "💾 Groq key save karein")) and gk.strip():
+                    save_json(API_FILE, {**load_json(API_FILE, {}), "groq_key": gk.strip()})
+                    st.rerun()
 
             use_web = st.toggle(t("🌐 Internet search", "🌐 Internet Search"), value=True)
             st.divider()
@@ -246,14 +257,56 @@ def internet_se_dhundo(sawal):
     except Exception:
         return ""
 
-def stream_gemini(client, contents_list, sys_inst):
-    for chunk in client.models.generate_content_stream(
-        model="gemini-3.5-flash-lite",
-        contents=contents_list,
-        config=types.GenerateContentConfig(system_instruction=sys_inst, temperature=0.7),
-    ):
-        if chunk.text:
-            yield chunk.text
+FAST_MODEL = "gemini-3.5-flash-lite"   # aam baat cheet
+SMART_MODEL = "gemini-3.8-flash"       # mushkil kaam
+
+def pick_model(sawal, has_media):
+    hard = r"\b(code|coding|python|error|bug|html|javascript|math|solve|equation|explain|samjhao|samjha|essay|plan|compare|why|kyun|kion)\b"
+    if has_media or len(sawal) > 200 or re.search(hard, sawal.lower()):
+        return SMART_MODEL
+    return FAST_MODEL
+
+def stream_gemini(client, contents_list, sys_inst, model):
+    started = False
+    try:
+        for chunk in client.models.generate_content_stream(
+            model=model,
+            contents=contents_list,
+            config=types.GenerateContentConfig(system_instruction=sys_inst, temperature=0.7),
+        ):
+            if chunk.text:
+                started = True
+                yield chunk.text
+    except Exception:
+        # bara model fail ho (limit ya busy) to chhote model se jawab do
+        if started or model == FAST_MODEL:
+            raise
+        yield from stream_gemini(client, contents_list, sys_inst, FAST_MODEL)
+
+GROQ_MODEL = "openai/gpt-oss-120b"
+
+def ask_groq(key, sys_inst, prompt):
+    body = {"model": GROQ_MODEL, "messages": [{"role": "system", "content": sys_inst}, {"role": "user", "content": prompt}]}
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "crypt-ai/1.0"}
+    req = urllib.request.Request("https://api.groq.com/openai/v1/chat/completions", data=json.dumps(body).encode(), headers=headers)
+    with urllib.request.urlopen(req, timeout=60) as res:
+        return json.loads(res.read())["choices"][0]["message"]["content"]
+
+def get_answer(contents, sys_inst, model, prompt, has_media):
+    # pehle Gemini; fail ho to Groq (Groq tasveer/video nahi dekhta)
+    can_use_groq = bool(groq_key) and not has_media
+    started = False
+    if gemini_key:
+        try:
+            client = genai.Client(api_key=gemini_key)
+            for part in stream_gemini(client, contents, sys_inst, model):
+                started = True
+                yield part
+            return
+        except Exception:
+            if started or not can_use_groq:
+                raise
+    yield ask_groq(groq_key, sys_inst, prompt)
 
 DAILY_LIMIT = 20
 USAGE_FILE = "usage.json"
@@ -336,12 +389,11 @@ if user_input:
             st.warning(t(f"You have used all {DAILY_LIMIT} questions for today. Come back tomorrow!", f"Aaj ki limit ({DAILY_LIMIT} sawal) khatam ho gayi. Kal phir aana!"))
             st.stop()
         try:
-            if not gemini_key:
+            if not gemini_key and (uploaded_media or not groq_key):
                 st.error(t("The admin has not set an API key yet!", "Admin ne abhi API Key set nahi ki!"))
                 st.stop()
             web_data = internet_se_dhundo(user_sawal) if (use_web and not uploaded_media) else ""
             ai_prompt = f"Internet data:\n{web_data}\n\nUse this to answer the question from {user_name}: {user_sawal}" if web_data else user_sawal
-            client = genai.Client(api_key=gemini_key)
             hist = "".join([f"{m['role']}: {m['content']}\n" for m in chat_history[-6:-1] if m["role"] != "system"])
             full_text = f"Previous conversation:\n{hist}\nNew question: {ai_prompt}"
             if uploaded_media:
@@ -353,7 +405,7 @@ if user_input:
                 contents_to_send = [media_part, full_text]
             else:
                 contents_to_send = [full_text]
-            ai_reply = st.write_stream(stream_gemini(client, contents_to_send, sys_txt))
+            ai_reply = st.write_stream(get_answer(contents_to_send, sys_txt, pick_model(user_sawal, bool(uploaded_media)), full_text, bool(uploaded_media)))
 
             record_call(key, ai_reply)
             chat_history.append({"role": "assistant", "content": ai_reply or ""})
