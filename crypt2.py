@@ -192,6 +192,19 @@ with st.sidebar:
                 users[username].update({"name": new_name.strip(), "language": new_lang, "country": new_country.strip()})
                 save_json(USERS_FILE, users)
             st.rerun()
+    app_url = get_secret("APP_URL") or "https://crypt-ai-56rdblaqnd9oipnwtt2evr.streamlit.app"
+    with st.expander(t("📤 Share crypt AI", "📤 crypt AI share karein")):
+        message = t("Try crypt AI: ", "crypt AI try karo: ") + app_url
+        st.link_button("WhatsApp", "https://wa.me/?text=" + urllib.parse.quote(message))
+        st.caption(t("Or copy the link:", "Ya link copy karein:"))
+        st.code(app_url, language=None)
+    report_email = get_secret("REPORT_EMAIL")
+    if report_email:
+        query = urllib.parse.urlencode({
+            "view": "cm", "fs": "1", "to": report_email, "su": "crypt AI Report",
+            "body": t("What went wrong:\n\n", "Masla kya hua:\n\n"),
+        })
+        st.link_button(t("🚩 Report a problem", "🚩 Masla report karein"), "https://mail.google.com/mail/?" + query)
     if st.button(t("🚪 Log out", "🚪 Logout")):
         st.session_state.clear()
         st.logout()
