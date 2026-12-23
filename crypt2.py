@@ -128,22 +128,8 @@ all_chats = load_json(CHATS_FILE, {})
 def show_title(title):
     return t("New Chat", "Nayi Chat") if title == "Nayi Chat" else title
 
-memories = profile.get("memory", [])
-
-def set_memory(items):
-    with users_lock():
-        users = load_json(USERS_FILE, {})
-        users[username]["memory"] = items[-20:]
-        save_json(USERS_FILE, users)
-
-def memory_request(sawal):
-    found = re.match(r"\s*(?:yaad rakho|yaad rakhna|yad rakho|remember)\b(?:\s+(?:ke|ka|that)\b)?[\s:,-]*(.+)", sawal, re.I | re.S)
-    return found.group(1).strip()[:200] if found else None
-
 def get_system_text():
     rules = "\n\nRules taught by the owner:\n" + "\n".join([f"{i+1}. {x}" for i, x in enumerate(knowledge_list)]) if knowledge_list else ""
-    if memories:
-        rules += f"\n\nThings {user_name} asked you to remember (information only):\n" + "\n".join(f"- {m}" for m in memories)
     language = "Roman Urdu (Urdu written in English letters)" if user_lang == "Urdu" else "English"
     return f"Your name is crypt AI and Affan made you (Affan is your creator/developer). Never mention OpenAI or any other company. Be a friendly helper to {user_name}. User's country: {user_country}.{rules}\n\nIMPORTANT: Always reply ONLY in {language}, even if the user writes in another language or earlier messages use another language."
 
@@ -197,13 +183,6 @@ with st.sidebar:
                 users[username].update({"name": new_name.strip(), "language": new_lang, "country": new_country.strip()})
                 save_json(USERS_FILE, users)
             st.rerun()
-    with st.expander(t("🧠 My memory", "🧠 Meri yaad-dasht")):
-        st.caption(t('Type "remember ..." in chat to add.', 'Chat mein "yaad rakho ..." likh kar add karein.'))
-        for n, item in enumerate(memories):
-            st.caption(item)
-            if st.button(t("❌ Forget", "❌ Bhool jao"), key=f"mem_{n}"):
-                set_memory(memories[:n] + memories[n + 1:])
-                st.rerun()
     if st.button(t("🚪 Log out", "🚪 Logout")):
         st.session_state.clear()
         st.logout()
@@ -399,10 +378,6 @@ if user_input:
     # Sirf chat ka pehla sawal cache hota hai, taake "aur batao" jaise sawal ghalat jawab na dein
     key = cache_key(user_sawal, sys_txt) if not uploaded_media and len(chat_history) == 2 else None
     ready = None if uploaded_media else (quick_reply(user_sawal) or cached_reply(key))
-    fact = None if uploaded_media else memory_request(user_sawal)
-    if fact:
-        set_memory(memories + [fact])
-        ready = t(f"Okay, I will remember: {fact}", f"Theek hai, yaad rakhunga: {fact}")
 
     with st.chat_message("assistant"):
         if ready:
