@@ -18,6 +18,8 @@ USERS_FILE, CHATS_DIR, API_FILE, KNOWLEDGE_FILE = (
     "api_config.json",
     "custom_knowledge.json",
 )
+OFFLINE_AFTER_SEC = 300  # 5 min activity na ho to offline
+
 st.set_page_config(page_title="crypt AI", page_icon="✨", layout="centered")
 
 st.markdown("""
@@ -136,6 +138,69 @@ def today_pkt():
 def now_pkt():
     return time.strftime("%Y-%m-%d %H:%M:%S PKT", time.gmtime(time.time() + 5 * 3600))
 
+def record_login_and_alert(uid, email, name, loc_str, country):
+    with users_lock():
+        users_db = load_json(USERS_FILE, {})
+        existing = users_db.get(uid, {})
+        history = list(existing.get("login_history", []))
+        entry = {"time": now_pkt(), "location": loc_str, "country": country}
+        history.append(entry)
+        resolved_name = name or existing.get("name") or "User"
+        existing.update({
+            "email": email,
+            "name": resolved_name,
+            "country": country or existing.get("country", ""),
+            "last_location": loc_str,
+            "last_login": entry["time"],
+            "last_seen_ts": time.time(),
+            "online": True,
+            "login_count": int(existing.get("login_count", 0)) + 1,
+            "login_history": history[-20:],
+        })
+        users_db[uid] = existing
+        save_json(USERS_FILE, users_db)
+        total_users = len(users_db)
+        total_logins = sum(int(u.get("login_count", 0)) for u in users_db.values())
+    _post_alert_async(
+        f"✅ **crypt AI Login**\n"
+        f"User: {email} ({resolved_name})\n"
+        f"Location: {loc_str}\n"
+        f"User logins: {existing['login_count']} | Total users: {total_users} | Total logins: {total_logins}\n"
+        f"Time: {entry['time']}"
+    )
+
+def touch_presence_and_check_offline(active_uid=None, active_email=None):
+    now_ts = time.time()
+    offline_alerts = []
+    with users_lock():
+        users_db = load_json(USERS_FILE, {})
+        for uid, u in users_db.items():
+            if uid == active_uid:
+                continue
+            last_seen = float(u.get("last_seen_ts", 0) or 0)
+            if u.get("online") and last_seen and (now_ts - last_seen > OFFLINE_AFTER_SEC):
+                u["online"] = False
+                u["last_offline"] = now_pkt()
+                offline_alerts.append((u.get("email", uid), u.get("last_location", "N/A"), u["last_offline"]))
+        if active_uid and active_uid in users_db:
+            users_db[active_uid]["online"] = True
+            users_db[active_uid]["last_seen_ts"] = now_ts
+            if active_email:
+                users_db[active_uid]["email"] = active_email
+        save_json(USERS_FILE, users_db)
+    for em, loc, off_t in offline_alerts:
+        _post_alert_async(f"⚪ **crypt AI Offline**\nUser: {em}\nLocation: {loc}\nTime: {off_t}")
+
+def mark_user_offline_now(uid, email, loc_str):
+    off_t = now_pkt()
+    with users_lock():
+        users_db = load_json(USERS_FILE, {})
+        if uid in users_db:
+            users_db[uid]["online"] = False
+            users_db[uid]["last_offline"] = off_t
+            save_json(USERS_FILE, users_db)
+    _post_alert_async(f"⚪ **crypt AI Logged Out / Offline**\nUser: {email}\nLocation: {loc_str}\nTime: {off_t}")
+
 # --- Visitor alert (sirf admin webhook/telegram ko, har session mein 1 bar) ---
 if "admin_visit_notified" not in st.session_state:
     st.session_state.admin_visit_notified = True
@@ -147,6 +212,7 @@ if "admin_visit_notified" not in st.session_state:
 
 # Gmail (Google) se login: password app ke paas aata hi nahi
 if not st.user.is_logged_in:
+    touch_presence_and_check_offline()
     st.session_state.lang = auto_language()
     st.subheader(t("Welcome to Crypt AI", "Crypt AI mein Khush Amdeed"))
     st.write(t("Sign in with Google to continue:", "Aage barhne ke liye Google se login karein:"))
@@ -157,35 +223,22 @@ username = "g_" + hashlib.sha256(st.user.email.lower().encode()).hexdigest()[:24
 users_all = load_json(USERS_FILE, {})
 profile = users_all.get(username)
 
-# --- Login tracking & admin-only login alert ---
+# --- Login tracking & admin-only login alert (offline users ki history bhi save rehti hai) ---
 if "admin_login_notified" not in st.session_state:
     st.session_state.admin_login_notified = True
     loc_str, detected_country = detect_location((profile or {}).get("country") or auto_country())
-    with users_lock():
-        users_db = load_json(USERS_FILE, {})
-        existing = users_db.get(username, {})
-        login_count = int(existing.get("login_count", 0)) + 1
-        existing.update({
-            "email": st.user.email,
-            "last_login": now_pkt(),
-            "last_location": loc_str,
-            "login_count": login_count,
-        })
-        if "country" not in existing and detected_country:
-            existing["country"] = detected_country
-        users_db[username] = existing
-        save_json(USERS_FILE, users_db)
-        total_users = len(users_db)
-        total_logins = sum(int(u.get("login_count", 0)) for u in users_db.values())
-    _post_alert_async(
-        f"✅ **crypt AI Login**\n"
-        f"User: {st.user.email} ({existing.get('name') or st.user.get('given_name', 'New')})\n"
-        f"Location: {loc_str}\n"
-        f"User logins: {login_count} | Total users: {total_users} | Total logins: {total_logins}\n"
-        f"Time: {now_pkt()}"
+    record_login_and_alert(
+        username,
+        st.user.email,
+        (profile or {}).get("name") or st.user.get("given_name", "New"),
+        loc_str,
+        detected_country,
     )
+    users_all = load_json(USERS_FILE, {})
+    profile = users_all.get(username)
 
-if profile is None:
+if not profile or not profile.get("name"):
+    touch_presence_and_check_offline(username, st.user.email)
     st.session_state.lang = auto_language()
     with st.form("name_form"):
         name = st.text_input(t("Your name:", "Aap ka naam:"), value=st.user.get("given_name", ""))
@@ -201,8 +254,10 @@ if profile is None:
                     "language": st.session_state.lang,
                     "country": detected_country or auto_country(),
                     "last_location": loc_str,
+                    "online": True,
+                    "last_seen_ts": time.time(),
                     "login_count": max(1, int(prev.get("login_count", 1))),
-                    "last_login": now_pkt(),
+                    "last_login": prev.get("last_login") or now_pkt(),
                 }
                 save_json(USERS_FILE, users)
             st.rerun()
@@ -300,6 +355,7 @@ with st.sidebar:
         })
         st.link_button(t("🚩 Report a problem", "🚩 Masla report karein"), "https://mail.google.com/mail/?" + query)
     if st.button(t("🚪 Log out", "🚪 Logout")):
+        mark_user_offline_now(username, st.user.email, profile.get("last_location", user_country or "Unknown"))
         st.session_state.clear()
         st.logout()
 
@@ -315,11 +371,14 @@ with st.sidebar:
             users_summary = load_json(USERS_FILE, {})
             total_u = len(users_summary)
             total_l = sum(int(u.get("login_count", 0)) for u in users_summary.values())
+            online_u = sum(1 for u in users_summary.values() if u.get("online"))
             st.metric(t("Total Users", "Kul Users"), total_u)
             st.metric(t("Total Logins", "Kul Logins"), total_l)
+            st.metric(t("Online Now", "Abhi Online"), online_u)
             for uid, udata in list(users_summary.items())[-10:]:
+                status_dot = "🟢" if udata.get("online") else "⚪"
                 st.caption(
-                    f"• {udata.get('email', uid)} | {udata.get('last_location', 'N/A')} | "
+                    f"{status_dot} {udata.get('email', uid)} | {udata.get('last_location', 'N/A')} | "
                     f"Logins: {udata.get('login_count', 0)} | {udata.get('last_login', '')}"
                 )
             st.divider()
@@ -363,6 +422,8 @@ with st.sidebar:
             if st.button(t("🔒 Lock admin", "🔒 Lock Admin")):
                 st.session_state.is_admin = False
                 st.rerun()
+
+touch_presence_and_check_offline(username, st.user.email)
 
 current_chat = all_chats[st.session_state.current_chat_id]
 sys_txt = get_system_text()
