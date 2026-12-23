@@ -315,22 +315,29 @@ def ask_groq(key, sys_inst, prompt):
         return json.loads(res.read())["choices"][0]["message"]["content"]
 
 def get_answer(contents, sys_inst, model, prompt, has_media):
-    # pehle Gemini; fail ho to Groq (Groq tasveer/video nahi dekhta)
+    # aasan sawal: Groq (Gemini ka quota bachta hai). Mushkil, tasveer, video: Gemini.
+    # jo fail ho, doosra jawab deta hai
     can_use_groq = bool(groq_key) and not has_media
-    started = False
-    if gemini_key:
+    if can_use_groq and (model == FAST_MODEL or not gemini_key):
         try:
-            client = genai.Client(api_key=gemini_key)
-            for part in stream_gemini(client, contents, sys_inst, model):
-                started = True
-                yield part
+            yield ask_groq(groq_key, sys_inst, prompt)
             return
         except Exception:
-            if started or not can_use_groq:
+            if not gemini_key:
                 raise
-    yield ask_groq(groq_key, sys_inst, prompt)
+            can_use_groq = False
+    started = False
+    try:
+        client = genai.Client(api_key=gemini_key)
+        for part in stream_gemini(client, contents, sys_inst, model):
+            started = True
+            yield part
+    except Exception:
+        if started or not can_use_groq:
+            raise
+        yield ask_groq(groq_key, sys_inst, prompt)
 
-DAILY_LIMIT = 20
+DAILY_LIMIT = 30
 USAGE_FILE = "usage.json"
 
 def today():
