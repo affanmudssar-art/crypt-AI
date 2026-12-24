@@ -308,6 +308,9 @@ if not st.user.is_logged_in and "local_user" not in st.session_state:
                 st.error(error)
             else:
                 st.rerun()
+    with login_tab:
+        help_email = get_secret("REPORT_EMAIL")
+        st.caption(t("Forgot password? Contact the admin", "Password bhool gaye? Admin se raabta karein") + (f": {help_email}" if help_email else ""))
     with signup_tab, st.form("signup_form"):
         new_u = st.text_input("Username")
         new_n = st.text_input(t("Your name", "Aap ka naam"))
@@ -548,9 +551,25 @@ with st.sidebar:
         if not st.session_state.is_admin:
             with st.expander(t("🔒 Admin only", "🔒 Admin Only")):
                 pwd = st.text_input(t("Password:", "Password:"), type="password")
-                if st.button(t("Unlock", "Kholein")) and admin_password and pwd == admin_password:
-                    st.session_state.is_admin = True
-                    st.rerun()
+                if st.button(t("Unlock", "Kholein")) and admin_password:
+                    with users_lock():
+                        users = load_json(USERS_FILE, {})
+                        me = users[username]
+                        fails = [x for x in me.get("admin_fails", []) if time.time() - x < 2 * 3600]
+                        ok = len(fails) < 3 and pwd == admin_password
+                        if ok:
+                            fails = []
+                        elif len(fails) < 3:
+                            fails.append(time.time())
+                        me["admin_fails"] = fails
+                        save_json(USERS_FILE, users)
+                    if ok:
+                        st.session_state.is_admin = True
+                        st.rerun()
+                    elif len(fails) >= 3:
+                        st.error(t("Locked for 2 hours", "2 ghante ke liye band hai"))
+                    else:
+                        st.error(t(f"Wrong password. {3 - len(fails)} tries left", f"Password ghalat hai. {3 - len(fails)} koshish baqi"))
         else:
             with st.expander(t("⚙️ Admin settings", "⚙️ Admin Settings"), expanded=True):
                 if st.button("🔔 Test alert"):
@@ -593,6 +612,23 @@ with st.sidebar:
                     if st.button(t("💾 Save Groq key", "💾 Groq key save karein")) and gk.strip():
                         save_json(API_FILE, {**load_json(API_FILE, {}), "groq_key": gk.strip()})
                         st.rerun()
+
+                reset_user = st.text_input("Reset password: username").strip().lower()
+                reset_pw = st.text_input("Naya password (8+ characters)", type="password")
+                if st.button("🔁 Password reset"):
+                    with users_lock():
+                        accounts = load_json(ACCOUNTS_FILE, {})
+                        if reset_user not in accounts:
+                            st.error("Yeh username nahi mila")
+                        elif len(reset_pw) < 8:
+                            st.error("Password kam az kam 8 characters ka ho")
+                        else:
+                            salt = os.urandom(16).hex()
+                            accounts[reset_user].update({"salt": salt, "hash": hash_password(reset_pw, salt), "tokens": {}})
+                            save_json(ACCOUNTS_FILE, accounts)
+                            failed_logins().pop(reset_user, None)
+                            st.success("Password badal gaya")
+                st.divider()
 
                 use_web = st.toggle(t("🌐 Internet search", "🌐 Internet Search"), value=use_web)
                 st.session_state.use_web = use_web
@@ -805,4 +841,5 @@ if user_input:
             save_json(CHATS_FILE, all_chats)
             st.rerun()
         except Exception as e:
-            st.error(f"Error: {e}")
+            print("crypt AI error:", repr(e))
+            st.error(t("The AI is busy right now. Please try again in a moment.", "AI abhi masroof hai, thori der baad try karein."))
