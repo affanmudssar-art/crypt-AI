@@ -8,6 +8,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import streamlit as st
+import streamlit.components.v1 as components
 from ddgs import DDGS
 from google import genai
 from google.genai import types
@@ -239,6 +240,42 @@ def check_login(uname, password):
     st.session_state.local_user = {"username": uname, "name": acc["name"]}
     return None
 
+# --- Refresh par login yaad rakhna (30 din) ---
+REMEMBER_SEC = 30 * 24 * 3600
+
+def token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+def new_token(uname):
+    token = os.urandom(32).hex()
+    with users_lock():
+        accounts = load_json(ACCOUNTS_FILE, {})
+        tokens = {k: v for k, v in accounts[uname].get("tokens", {}).items() if v > time.time()}
+        tokens[token_hash(token)] = time.time() + REMEMBER_SEC
+        accounts[uname]["tokens"] = dict(list(tokens.items())[-5:])
+        save_json(ACCOUNTS_FILE, accounts)
+    return f"{uname}.{token}"
+
+def restore_login():
+    uname, _, token = st.context.cookies.get("crypt_login", "").partition(".")
+    if not token:
+        return
+    acc = load_json(ACCOUNTS_FILE, {}).get(uname, {})
+    if acc.get("tokens", {}).get(token_hash(token), 0) > time.time():
+        st.session_state.local_user = {"username": uname, "name": acc["name"]}
+        st.session_state.login_cookie = f"{uname}.{token}"
+
+def forget_login():
+    uname, _, token = st.session_state.get("login_cookie", "").partition(".")
+    if token:
+        with users_lock():
+            accounts = load_json(ACCOUNTS_FILE, {})
+            accounts.get(uname, {}).get("tokens", {}).pop(token_hash(token), None)
+            save_json(ACCOUNTS_FILE, accounts)
+
+if not st.user.is_logged_in and "local_user" not in st.session_state:
+    restore_login()
+
 # --- Visitor alert (sirf admin webhook/telegram ko, har session mein 1 bar) ---
 if "admin_visit_notified" not in st.session_state:
     st.session_state.admin_visit_notified = True
@@ -283,6 +320,12 @@ if local_user:
     username = "u_" + local_user["username"]
     user_email = local_user["username"]  # alerts/admin mein username dikhega
     given_name = local_user["name"]
+    if "login_cookie" not in st.session_state:
+        st.session_state.login_cookie = new_token(local_user["username"])
+    components.html(
+        f"<script>window.parent.document.cookie='crypt_login={st.session_state.login_cookie}; max-age={REMEMBER_SEC}; path=/; Secure; SameSite=Lax'</script>",
+        height=0,
+    )
 else:
     user_email = st.user.email
     username = "g_" + hashlib.sha256(user_email.lower().encode()).hexdigest()[:24]
@@ -490,6 +533,7 @@ with st.sidebar:
             st.link_button(t("🚩 Report a problem", "🚩 Masla report karein"), "https://mail.google.com/mail/?" + query)
         if st.button(t("🚪 Log out", "🚪 Logout")):
             mark_user_offline_now(username, user_email, profile.get("last_location", user_country or "Unknown"))
+            forget_login()
             st.session_state.clear()
             if local_user:
                 st.rerun()
@@ -583,6 +627,10 @@ for i, msg in enumerate(chat_history):
             if msg["role"] == "assistant":
                 feedback_buttons(i, msg)
 
+def needs_search(sawal):
+    words = r"\b(search|google|internet|latest|news|khabar|today|aaj|aj|abhi|current|score|match|weather|mausam|price|rate|keemat|qeemat|release|update|kab|2025|2026|2027)\b"
+    return bool(re.search(words, sawal.lower()))
+
 def internet_se_dhundo(sawal):
     try:
         return "".join([f"- {r['title']}: {r['body']}\n" for r in DDGS().text(sawal, max_results=3)])
@@ -664,7 +712,7 @@ def load_usage():
 
 def cached_reply(key):
     item = load_usage().get("cache", {}).get(key) if key else None
-    return item["reply"] if item and time.time() - item["time"] < 24 * 3600 else None
+    return item["reply"] if item and time.time() - item["time"] < 30 * 24 * 3600 else None
 
 def used_today():
     data = load_usage()
@@ -675,9 +723,10 @@ def record_call(key, reply):
         usage = load_json(USAGE_FILE, {})
         data = usage.get(username, {})
         count = data.get("count", 0) if data.get("day") == today_pkt() else 0
-        cache = {k: v for k, v in data.get("cache", {}).items() if time.time() - v["time"] < 24 * 3600}
+        cache = {k: v for k, v in data.get("cache", {}).items() if time.time() - v["time"] < 30 * 24 * 3600}
         if key and reply:
             cache[key] = {"reply": reply, "time": time.time()}
+        cache = dict(list(cache.items())[-100:])  # file bohat bari na ho
         usage[username] = {"day": today_pkt(), "count": count + 1, "cache": cache}
         save_json(USAGE_FILE, usage)
 
@@ -712,7 +761,12 @@ if user_input:
     ready = None if uploaded_media else ((quick_reply(user_sawal) if user_mode in ("friendly", "assistant") else None) or cached_reply(key))
 
     with st.chat_message("assistant"):
+        from_cache = bool(key) and ready is not None and ready == cached_reply(key)
+        if from_cache and used_today() >= DAILY_LIMIT:
+            ready = None  # neeche limit wala message dikhega
         if ready:
+            if from_cache:
+                record_call(None, None)  # cache wala jawab bhi limit mein ginta hai
             st.markdown(ready)
             chat_history.append({"role": "assistant", "content": ready})
             save_json(CHATS_FILE, all_chats)
@@ -724,9 +778,9 @@ if user_input:
             if not gemini_key and (uploaded_media or not groq_key):
                 st.error(t("The admin has not set an API key yet!", "Admin ne abhi API Key set nahi ki!"))
                 st.stop()
-            web_data = internet_se_dhundo(user_sawal) if (use_web and not uploaded_media) else ""
+            web_data = internet_se_dhundo(user_sawal) if (use_web and not uploaded_media and needs_search(user_sawal)) else ""
             ai_prompt = f"Internet data:\n{web_data}\n\nUse this to answer the question from {user_name}: {user_sawal}" if web_data else user_sawal
-            hist = "".join([f"{m['role']}: {m['content']}\n" for m in chat_history[-6:-1] if m["role"] != "system"])
+            hist = "".join([f"{m['role']}: {m['content'][:1500]}\n" for m in chat_history[-21:-1] if m["role"] != "system"])
             full_text = f"Previous conversation:\n{hist}\nNew question: {ai_prompt}"
             if uploaded_media:
                 media_part = (
