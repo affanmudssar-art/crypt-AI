@@ -345,13 +345,23 @@ admin_password = get_secret("ADMIN_PASS")
 knowledge_list = load_json(KNOWLEDGE_FILE, [])
 all_chats = load_json(CHATS_FILE, {})
 
+MODES = {
+    "roast": ("🔥 Roast", "Roast mode: answer with sharp, clever, savage comebacks that leave the user speechless, then still give the real answer. Roast only what they say or do in this chat. No gaalis, no insults about family, religion, ethnicity, gender, looks, body or disability. If the user seems hurt, sad or asks about something serious, drop the roasting and be kind."),
+    "funny": ("😂 Funny", "Funny mode: make the user laugh with jokes, playful exaggeration and witty examples, while still answering correctly. Be serious if the topic is serious."),
+    "friendly": ("😊 Friendly", "Friendly mode: talk like a warm, close friend."),
+    "assistant": ("💼 Assistant", "Assistant mode: give a direct, short, useful answer. No jokes, small talk or filler."),
+}
+user_mode = profile.get("mode", "friendly")
+if user_mode not in MODES:
+    user_mode = "friendly"
+
 def show_title(title):
     return t("New Chat", "Nayi Chat") if title == "Nayi Chat" else title
 
 def get_system_text():
     rules = "\n\nRules taught by the owner:\n" + "\n".join([f"{i+1}. {x}" for i, x in enumerate(knowledge_list)]) if knowledge_list else ""
     language = "Roman Urdu (Urdu written in English letters)" if user_lang == "Urdu" else "English"
-    return f"Your name is crypt AI and Affan made you (Affan is your creator/developer). Never mention OpenAI or any other company. Be a friendly helper to {user_name}. User's country: {user_country}.{rules}\n\nTalking style: notice how this user talks (casual or formal, short or detailed, their everyday words, emoji) and naturally match it. Stay respectful and do not copy abusive or rude words.\n\nIMPORTANT language rule, judged on the user's newest question only: if it is written in Urdu (Urdu script or Roman Urdu), reply in Urdu using the same script. For any other language, reply in {language}. Ignore the language of earlier messages."
+    return f"Your name is crypt AI and Affan made you (Affan is your creator/developer). Never mention OpenAI or any other company. You are helping {user_name}. User's country: {user_country}.{rules}\n\nTalking style: notice how this user talks (casual or formal, short or detailed, their everyday words, emoji) and naturally match it. Do not copy abusive words.\n\nSelected mode (follow it over the talking style): {MODES[user_mode][1]}\n\nIMPORTANT language rule, judged on the user's newest question only: if it is written in Urdu (Urdu script or Roman Urdu), reply in Urdu using the same script. For any other language, reply in {language}. Ignore the language of earlier messages."
 
 if not all_chats:
     all_chats[str(time.time_ns())] = {"title": "Nayi Chat", "messages": [{"role": "system", "content": get_system_text()}]}
@@ -403,6 +413,17 @@ with st.sidebar:
     if st.session_state.get("show_settings"):
         st.caption(f"👤 **{user_name}** | 🌐 {user_lang}")
         st.caption(t(f"Logged in as: {user_email}", f"Login: {user_email}"))
+        with st.expander(t("🎭 AI Mode", "🎭 AI Mode")):
+            picked = st.radio(
+                t("Choose one:", "Ek chunein:"), list(MODES), index=list(MODES).index(user_mode),
+                format_func=lambda m: MODES[m][0],
+            )
+            if picked != user_mode:
+                with users_lock():
+                    users = load_json(USERS_FILE, {})
+                    users[username]["mode"] = picked
+                    save_json(USERS_FILE, users)
+                st.rerun()
         with st.expander(t("✏️ Edit profile", "✏️ Profile Edit")):
             new_name = st.text_input(t("Name:", "Naam:"), value=user_name)
             new_lang = st.selectbox(t("Language:", "Zaban:"), ["English", "Urdu"], index=1 if user_lang == "Urdu" else 0)
@@ -513,7 +534,7 @@ else:
     current_chat["messages"].insert(0, {"role": "system", "content": sys_txt})
 
 chat_history = current_chat["messages"]
-st.caption(f"**{show_title(current_chat['title'])}** | **{user_lang}**")
+st.caption(f"**{show_title(current_chat['title'])}** | **{user_lang}** | **{MODES[user_mode][0]}**")
 
 for msg in chat_history:
     if msg["role"] != "system":
@@ -646,7 +667,7 @@ if user_input:
     save_json(CHATS_FILE, all_chats)
 
     key = cache_key(user_sawal, sys_txt) if not uploaded_media and len(chat_history) == 2 else None
-    ready = None if uploaded_media else (quick_reply(user_sawal) or cached_reply(key))
+    ready = None if uploaded_media else ((quick_reply(user_sawal) if user_mode in ("friendly", "assistant") else None) or cached_reply(key))
 
     with st.chat_message("assistant"):
         if ready:
