@@ -393,7 +393,7 @@ st.session_state.lang = user_lang
 user_country = profile.get("country", "")
 saved_api_key = get_secret("GEMINI_API_KEY") or load_json(API_FILE, {}).get("gemini_key", "")
 groq_key = get_secret("GROQ_API_KEY") or load_json(API_FILE, {}).get("groq_key", "")
-admin_password = get_secret("ADMIN_PASS")
+admin_password = str(get_secret("ADMIN_PASS")).strip()
 knowledge_list = load_json(KNOWLEDGE_FILE, [])
 all_chats = load_json(CHATS_FILE, {})
 
@@ -551,12 +551,17 @@ with st.sidebar:
         if not st.session_state.is_admin:
             with st.expander(t("🔒 Admin only", "🔒 Admin Only")):
                 pwd = st.text_input(t("Password:", "Password:"), type="password")
+                if not admin_password:
+                    st.warning("Secrets mein ADMIN_PASS nahi mila")
                 if st.button(t("Unlock", "Kholein")) and admin_password:
                     with users_lock():
                         users = load_json(USERS_FILE, {})
                         me = users[username]
-                        fails = [x for x in me.get("admin_fails", []) if time.time() - x < 2 * 3600]
-                        ok = len(fails) < 3 and pwd == admin_password
+                        pass_id = token_hash(admin_password)
+                        old = me.get("admin_fails", []) if me.get("admin_pass_id") == pass_id else []
+                        fails = [x for x in old if time.time() - x < 2 * 3600]
+                        me["admin_pass_id"] = pass_id
+                        ok = len(fails) < 3 and pwd.strip() == admin_password
                         if ok:
                             fails = []
                         elif len(fails) < 3:
@@ -567,7 +572,8 @@ with st.sidebar:
                         st.session_state.is_admin = True
                         st.rerun()
                     elif len(fails) >= 3:
-                        st.error(t("Locked for 2 hours", "2 ghante ke liye band hai"))
+                        mins = int((fails[0] + 2 * 3600 - time.time()) // 60) + 1
+                        st.error(t(f"Locked. Try again in {mins} minutes", f"Band hai. {mins} minute baad try karein"))
                     else:
                         st.error(t(f"Wrong password. {3 - len(fails)} tries left", f"Password ghalat hai. {3 - len(fails)} koshish baqi"))
         else:
