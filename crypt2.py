@@ -355,13 +355,48 @@ user_mode = profile.get("mode", "friendly")
 if user_mode not in MODES:
     user_mode = "friendly"
 
+FEEDBACK_FILE = "feedback.json"
+liked_replies = load_json(FEEDBACK_FILE, {}).get("likes", {}).get(username, [])
+
+def save_feedback(msg, question, rating, reason=""):
+    with users_lock():
+        data = load_json(FEEDBACK_FILE, {})
+        if rating == "like":
+            likes = data.setdefault("likes", {})
+            likes[username] = (likes.get(username, []) + [msg["content"][:300]])[-3:]
+        else:
+            item = {"time": now_pkt(), "user": user_email, "question": question[:300], "reply": msg["content"][:500], "reason": reason[:500]}
+            data["dislikes"] = (data.get("dislikes", []) + [item])[-50:]
+        save_json(FEEDBACK_FILE, data)
+    msg["rating"] = rating
+    save_json(CHATS_FILE, all_chats)
+    if rating == "dislike":
+        _post_alert_async(f"👎 **crypt AI Dislike**\nUser: {user_email}\nQuestion: {question[:300]}\nReason: {reason[:500]}")
+
+def feedback_buttons(i, msg):
+    key = f"fb_{st.session_state.current_chat_id}_{i}"
+    if msg.get("rating"):
+        st.caption("👍" if msg["rating"] == "like" else t("👎 Thanks for telling us", "👎 Batane ka shukriya"))
+        return
+    question = chat_history[i - 1]["content"]
+    choice = st.feedback("thumbs", key=key)
+    if choice == 1:
+        save_feedback(msg, question, "like")
+        st.rerun()
+    if choice == 0:
+        reason = st.text_input(t("What was wrong? (sent to the admin)", "Kya kharabi thi? (admin ko jayegi)"), key=key + "_reason")
+        if st.button(t("Send", "Bhejein"), key=key + "_send") and reason.strip():
+            save_feedback(msg, question, "dislike", reason.strip())
+            st.rerun()
+
 def show_title(title):
     return t("New Chat", "Nayi Chat") if title == "Nayi Chat" else title
 
 def get_system_text():
+    liked_text = "\n\nThe user liked these earlier replies. Use a similar style and length, without repeating their content:\n" + "\n---\n".join(liked_replies) if liked_replies else ""
     rules = "\n\nRules taught by the owner:\n" + "\n".join([f"{i+1}. {x}" for i, x in enumerate(knowledge_list)]) if knowledge_list else ""
     language = "Roman Urdu (Urdu written in English letters)" if user_lang == "Urdu" else "English"
-    return f"Your name is crypt AI and Affan made you (Affan is your creator/developer). Never mention OpenAI or any other company. You are helping {user_name}. User's country: {user_country}.{rules}\n\nTalking style: notice how this user talks (casual or formal, short or detailed, their everyday words, emoji) and naturally match it. Do not copy abusive words.\n\nSelected mode (follow it over the talking style): {MODES[user_mode][1]}\n\nIMPORTANT language rule, judged on the user's newest question only: if it is written in Urdu (Urdu script or Roman Urdu), reply in Urdu using the same script. For any other language, reply in {language}. Ignore the language of earlier messages."
+    return f"Your name is crypt AI and Affan made you (Affan is your creator/developer). Never mention OpenAI or any other company. You are helping {user_name}. User's country: {user_country}.{rules}\n\nTalking style: notice how this user talks (casual or formal, short or detailed, their everyday words, emoji) and naturally match it. Do not copy abusive words.\n\nSelected mode (follow it over the talking style): {MODES[user_mode][1]}{liked_text}\n\nIMPORTANT language rule, judged on the user's newest question only: if it is written in Urdu (Urdu script or Roman Urdu), reply in Urdu using the same script. For any other language, reply in {language}. Ignore the language of earlier messages."
 
 if not all_chats:
     all_chats[str(time.time_ns())] = {"title": "Nayi Chat", "messages": [{"role": "system", "content": get_system_text()}]}
@@ -483,6 +518,12 @@ with st.sidebar:
                     )
                 st.divider()
 
+                st.write(t("👎 Latest dislikes", "👎 Aakhri dislikes"))
+                for d in reversed(load_json(FEEDBACK_FILE, {}).get("dislikes", [])[-10:]):
+                    st.caption(f"{d['time']} | {d['user']}")
+                    st.text(f"Q: {d['question']}\nAI: {d['reply'][:200]}\nReason: {d['reason']}")
+                st.divider()
+
                 if saved_api_key:
                     st.success(t("✅ API key saved", "✅ API Key Active!"))
                     if os.path.exists(API_FILE) and st.button(t("🔑 Change key", "🔑 Key Badlein")):
@@ -536,10 +577,12 @@ else:
 chat_history = current_chat["messages"]
 st.caption(f"**{show_title(current_chat['title'])}** | **{user_lang}** | **{MODES[user_mode][0]}**")
 
-for msg in chat_history:
+for i, msg in enumerate(chat_history):
     if msg["role"] != "system":
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
+            if msg["role"] == "assistant":
+                feedback_buttons(i, msg)
 
 def internet_se_dhundo(sawal):
     try:
