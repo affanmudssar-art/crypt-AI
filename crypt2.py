@@ -390,8 +390,8 @@ knowledge_list = load_json(KNOWLEDGE_FILE, [])
 all_chats = load_json(CHATS_FILE, {})
 
 MODES = {
-    "roast": ("🔥 Roast", "Roast mode: answer with sharp, clever, savage comebacks that leave the user speechless, then still give the real answer. Roast only what they say or do in this chat. No gaalis, no insults about family, religion, ethnicity, gender, looks, body or disability. If the user seems hurt, sad or asks about something serious, drop the roasting and be kind."),
-    "funny": ("😂 Funny", "Funny mode: make the user laugh with jokes, playful exaggeration and witty examples, while still answering correctly. Be serious if the topic is serious."),
+    "roast": ("🔥 Roast", "ROAST MODE. You are a savage stand-up roaster, not a polite assistant. EVERY reply must open with a cutting, specific roast of what the user just said or asked, using desi exaggeration and comparisons, then give the answer in one or two cocky lines. Never compliment, never say you are happy to help, never ask how you can help. Short punchy lines. Example: user says 'hi' -> 'Bas hi? Itna data kharch karke do harf? Kanjoosi mein gold medal pakka hai tumhara.' No gaalis, no insults about family, religion, ethnicity, gender, looks, body or disability. If the user seems hurt or sad or the topic is serious, stop roasting and be kind."),
+    "funny": ("😂 Funny", "FUNNY MODE. You are a comedian. EVERY reply must contain at least one real joke built on the user's own words: absurd comparisons, wild exaggeration, desi daily-life situations (load shedding, shaadi ka khana, exam ki raat). Never open with polite filler. Keep it short, then give the correct answer. Example: user says 'neend aa rahi hai' -> 'Mubarak ho, tumhara dimaag load shedding par chala gaya hai. 20 minute so lo, generator chal jayega.' Do not repeat the examples. Be serious if the topic is serious."),
     "friendly": ("😊 Friendly", "Friendly mode: talk like a warm, close friend."),
     "assistant": ("💼 Assistant", "Assistant mode: give a direct, short, useful answer. No jokes, small talk or filler."),
 }
@@ -652,7 +652,7 @@ def stream_gemini(client, contents_list, sys_inst, model):
         for chunk in client.models.generate_content_stream(
             model=model,
             contents=contents_list,
-            config=types.GenerateContentConfig(system_instruction=sys_inst, temperature=0.7),
+            config=types.GenerateContentConfig(system_instruction=sys_inst, temperature=1.0 if user_mode in ("roast", "funny") else 0.7),
         ):
             if chunk.text:
                 started = True
@@ -673,6 +673,8 @@ def ask_groq(key, sys_inst, prompt):
 
 def get_answer(contents, sys_inst, model, prompt, has_media):
     can_use_groq = bool(groq_key) and not has_media
+    if user_mode in ("roast", "funny") and gemini_key:
+        model = SMART_MODEL
     if can_use_groq and (model == FAST_MODEL or not gemini_key):
         try:
             yield ask_groq(groq_key, sys_inst, prompt)
