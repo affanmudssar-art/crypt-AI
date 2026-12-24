@@ -75,19 +75,9 @@ def _post_alert_async(text):
     threading.Thread(target=_worker, daemon=True).start()
 
 def detect_location(fallback_country=""):
-    try:
-        req = urllib.request.Request("https://ipwho.is/", headers={"User-Agent": "crypt-ai/1.0"})
-        with urllib.request.urlopen(req, timeout=3) as res:
-            data = json.loads(res.read().decode())
-        if data.get("success"):
-            city = data.get("city") or "Unknown city"
-            region = data.get("region") or ""
-            country = data.get("country") or fallback_country or "Unknown country"
-            loc = f"{city}, {region}, {country}" if region else f"{city}, {country}"
-            return loc, country
-    except Exception:
-        pass
-    return (fallback_country or "Unknown location"), (fallback_country or "Unknown country")
+    # Server ki IP se user ki location nahi milti, is liye browser timezone / saved country
+    country = fallback_country or auto_country()
+    return (country or "Unknown location"), country
 
 # Database: Secrets mein SUPABASE_URL aur SUPABASE_KEY hon to data Supabase mein, warna local files
 def db_request(query, body=None):
@@ -201,36 +191,108 @@ def mark_user_offline_now(uid, email, loc_str):
             save_json(USERS_FILE, users_db)
     _post_alert_async(f"⚪ **crypt AI Logged Out / Offline**\nUser: {email}\nLocation: {loc_str}\nTime: {off_t}")
 
+# --- Username / password accounts ---
+ACCOUNTS_FILE = "accounts.json"
+
+def hash_password(password, salt):
+    return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1).hex()
+
+def create_account(uname, name, password):
+    uname = uname.strip().lower()
+    if not re.fullmatch(r"[a-z0-9_]{3,20}", uname):
+        return t("Username: 3-20 letters, numbers or _", "Username: 3-20 letters, numbers ya _ hon")
+    if not name.strip():
+        return t("Enter your name", "Apna naam likhein")
+    if len(password) < 8:
+        return t("Password must be at least 8 characters", "Password kam az kam 8 characters ka ho")
+    with users_lock():
+        accounts = load_json(ACCOUNTS_FILE, {})
+        if uname in accounts:
+            return t("This username is taken", "Yeh username pehle se kisi ne le liya hai")
+        salt = os.urandom(16).hex()
+        accounts[uname] = {"name": name.strip(), "salt": salt, "hash": hash_password(password, salt)}
+        save_json(ACCOUNTS_FILE, accounts)
+    st.session_state.local_user = {"username": uname, "name": name.strip()}
+    return None
+
+@st.cache_resource
+def failed_logins():
+    return {}
+
+def check_login(uname, password):
+    uname = uname.strip().lower()
+    recent = [x for x in failed_logins().get(uname, []) if time.time() - x < 300]
+    if len(recent) >= 5:
+        return t("Too many attempts. Try again in 5 minutes", "Bohat koshishein ho gayin. 5 minute baad try karein")
+    acc = load_json(ACCOUNTS_FILE, {}).get(uname)
+    if not acc or hash_password(password, acc["salt"]) != acc["hash"]:
+        failed_logins()[uname] = recent + [time.time()]
+        return t("Wrong username or password", "Username ya password ghalat hai")
+    st.session_state.local_user = {"username": uname, "name": acc["name"]}
+    return None
+
 # --- Visitor alert (sirf admin webhook/telegram ko, har session mein 1 bar) ---
 if "admin_visit_notified" not in st.session_state:
     st.session_state.admin_visit_notified = True
     loc_str, _ = detect_location(auto_country())
-    status = "Logged in" if st.user.is_logged_in else "Guest / Sign-in screen"
+    status = "Logged in" if st.user.is_logged_in or "local_user" in st.session_state else "Guest / Sign-in screen"
     _post_alert_async(
         f"👀 **crypt AI Opened**\nStatus: {status}\nLocation: {loc_str}\nTime: {now_pkt()}"
     )
 
-# Gmail (Google) se login: password app ke paas aata hi nahi
-if not st.user.is_logged_in:
+# Login: Google ya username/password
+if not st.user.is_logged_in and "local_user" not in st.session_state:
     touch_presence_and_check_offline()
     st.session_state.lang = auto_language()
     st.subheader(t("Welcome to Crypt AI", "Crypt AI mein Khush Amdeed"))
     st.write(t("Sign in with Google to continue:", "Aage barhne ke liye Google se login karein:"))
     st.button(t("Continue with Google", "Google se login karein"), on_click=st.login)
+    st.divider()
+    login_tab, signup_tab = st.tabs([t("Log in", "Login"), t("Create account", "Naya account")])
+    with login_tab, st.form("login_form"):
+        u = st.text_input("Username")
+        pw = st.text_input("Password", type="password")
+        if st.form_submit_button(t("Log in", "Login karein")):
+            error = check_login(u, pw)
+            if error:
+                st.error(error)
+            else:
+                st.rerun()
+    with signup_tab, st.form("signup_form"):
+        new_u = st.text_input("Username")
+        new_n = st.text_input(t("Your name", "Aap ka naam"))
+        new_pw = st.text_input("Password", type="password")
+        if st.form_submit_button(t("Create account", "Account banayein")):
+            error = create_account(new_u, new_n, new_pw)
+            if error:
+                st.error(error)
+            else:
+                st.rerun()
     st.stop()
 
-username = "g_" + hashlib.sha256(st.user.email.lower().encode()).hexdigest()[:24]
+local_user = st.session_state.get("local_user")
+if local_user:
+    username = "u_" + local_user["username"]
+    user_email = local_user["username"]  # alerts/admin mein username dikhega
+    given_name = local_user["name"]
+else:
+    user_email = st.user.email
+    username = "g_" + hashlib.sha256(user_email.lower().encode()).hexdigest()[:24]
+    given_name = st.user.get("given_name", "")
 users_all = load_json(USERS_FILE, {})
 profile = users_all.get(username)
 
 # --- Login tracking & admin-only login alert (offline users ki history bhi save rehti hai) ---
 if "admin_login_notified" not in st.session_state:
     st.session_state.admin_login_notified = True
-    loc_str, detected_country = detect_location((profile or {}).get("country") or auto_country())
+    p = profile or {}
+    saved_country = p.get("country", "")
+    country_hint = saved_country if p.get("country_manual") else (auto_country() or saved_country)
+    loc_str, detected_country = detect_location(country_hint)
     record_login_and_alert(
         username,
-        st.user.email,
-        (profile or {}).get("name") or st.user.get("given_name", "New"),
+        user_email,
+        (profile or {}).get("name") or given_name or "New",
         loc_str,
         detected_country,
     )
@@ -238,10 +300,10 @@ if "admin_login_notified" not in st.session_state:
     profile = users_all.get(username)
 
 if not profile or not profile.get("name"):
-    touch_presence_and_check_offline(username, st.user.email)
+    touch_presence_and_check_offline(username, user_email)
     st.session_state.lang = auto_language()
     with st.form("name_form"):
-        name = st.text_input(t("Your name:", "Aap ka naam:"), value=st.user.get("given_name", ""))
+        name = st.text_input(t("Your name:", "Aap ka naam:"), value=given_name)
         if st.form_submit_button(t("Start", "Shuru karein")) and name.strip():
             loc_str, detected_country = detect_location(auto_country())
             with users_lock():
@@ -249,7 +311,7 @@ if not profile or not profile.get("name"):
                 prev = users.get(username, {})
                 users[username] = {
                     **prev,
-                    "email": st.user.email,
+                    "email": user_email,
                     "name": name.strip(),
                     "language": st.session_state.lang,
                     "country": detected_country or auto_country(),
@@ -330,7 +392,7 @@ with st.sidebar:
 
     st.divider()
     st.caption(f"👤 **{user_name}** | 🌐 {user_lang}")
-    st.caption(t(f"Logged in as: {st.user.email}", f"Login: {st.user.email}"))
+    st.caption(t(f"Logged in as: {user_email}", f"Login: {user_email}"))
     with st.expander(t("✏️ Edit profile", "✏️ Profile Edit")):
         new_name = st.text_input(t("Name:", "Naam:"), value=user_name)
         new_lang = st.selectbox(t("Language:", "Zaban:"), ["English", "Urdu"], index=1 if user_lang == "Urdu" else 0)
@@ -338,7 +400,12 @@ with st.sidebar:
         if st.button(t("💾 Save profile", "💾 Profile Save")) and new_name.strip():
             with users_lock():
                 users = load_json(USERS_FILE, {})
-                users[username].update({"name": new_name.strip(), "language": new_lang, "country": new_country.strip()})
+                users[username].update({
+                    "name": new_name.strip(),
+                    "language": new_lang,
+                    "country": new_country.strip(),
+                    "country_manual": users[username].get("country_manual", False) or new_country.strip() != user_country,
+                })
                 save_json(USERS_FILE, users)
             st.rerun()
     app_url = get_secret("APP_URL") or "https://crypt-ai-56rdblaqnd9oipnwtt2evr.streamlit.app"
@@ -355,8 +422,10 @@ with st.sidebar:
         })
         st.link_button(t("🚩 Report a problem", "🚩 Masla report karein"), "https://mail.google.com/mail/?" + query)
     if st.button(t("🚪 Log out", "🚪 Logout")):
-        mark_user_offline_now(username, st.user.email, profile.get("last_location", user_country or "Unknown"))
+        mark_user_offline_now(username, user_email, profile.get("last_location", user_country or "Unknown"))
         st.session_state.clear()
+        if local_user:
+            st.rerun()
         st.logout()
 
     st.divider()
@@ -423,7 +492,7 @@ with st.sidebar:
                 st.session_state.is_admin = False
                 st.rerun()
 
-touch_presence_and_check_offline(username, st.user.email)
+touch_presence_and_check_offline(username, user_email)
 
 current_chat = all_chats[st.session_state.current_chat_id]
 sys_txt = get_system_text()
