@@ -370,7 +370,7 @@ if st.session_state.current_chat_id not in all_chats:
 if "is_admin" not in st.session_state:
     st.session_state.is_admin = False
 
-use_web = True
+use_web = st.session_state.get("use_web", True)
 gemini_key = saved_api_key
 
 with st.sidebar:
@@ -398,8 +398,9 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
-    settings = st.popover(t("⚙️ Settings", "⚙️ Settings"), use_container_width=True)
-    with settings:
+    if st.button(t("⚙️ Settings", "⚙️ Settings"), key="settings_btn"):
+        st.session_state.show_settings = not st.session_state.get("show_settings", False)
+    if st.session_state.get("show_settings"):
         st.caption(f"👤 **{user_name}** | 🌐 {user_lang}")
         st.caption(t(f"Logged in as: {user_email}", f"Login: {user_email}"))
         with st.expander(t("✏️ Edit profile", "✏️ Profile Edit")):
@@ -483,7 +484,8 @@ with st.sidebar:
                         save_json(API_FILE, {**load_json(API_FILE, {}), "groq_key": gk.strip()})
                         st.rerun()
 
-                use_web = st.toggle(t("🌐 Internet search", "🌐 Internet Search"), value=True)
+                use_web = st.toggle(t("🌐 Internet search", "🌐 Internet Search"), value=use_web)
+                st.session_state.use_web = use_web
                 st.divider()
                 new_lesson = st.text_area(t("Teach the AI a new rule:", "AI ko naya rule sikhayein:"), placeholder=t("Write a new rule...", "Naya rule likhein..."))
                 if st.button(t("💾 Teach", "💾 Seekha Dein")) and new_lesson.strip():
@@ -616,7 +618,8 @@ def record_call(key, reply):
         usage[username] = {"day": today_pkt(), "count": count + 1, "cache": cache}
         save_json(USAGE_FILE, usage)
 
-settings.caption(t(f"📊 Questions today: {used_today()}/{DAILY_LIMIT}", f"📊 Aaj ke sawal: {used_today()}/{DAILY_LIMIT}"))
+if st.session_state.get("show_settings"):
+    st.sidebar.caption(t(f"📊 Questions today: {used_today()}/{DAILY_LIMIT}", f"📊 Aaj ke sawal: {used_today()}/{DAILY_LIMIT}"))
 
 user_input = st.chat_input(
     t(f"Ask crypt AI, {user_name}...", f"crypt AI se poochein, {user_name}..."),
