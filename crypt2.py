@@ -292,6 +292,7 @@ if not st.user.is_logged_in and "local_user" not in st.session_state:
     st.subheader(t("Welcome to Crypt AI", "Crypt AI mein Khush Amdeed"))
     st.write(t("Sign in with Google to continue:", "Aage barhne ke liye Google se login karein:"))
     st.button(t("Continue with Google", "Google se login karein"), on_click=st.login)
+    st.caption(t("Note: your login details (email or username, time, country) are visible to the admin. If you dislike an answer, your question and reason are sent to the admin too.", "Note: aap ki login maloomat (email ya username, waqt, mulk) admin ko dikhti hai. Jawab dislike karne par aap ka sawal aur wajah bhi admin ko jati hai."))
     st.divider()
     login_tab, signup_tab = st.tabs([t("Log in", "Login"), t("Create account", "Naya account")])
     with login_tab, st.form("login_form"):
@@ -674,7 +675,7 @@ def ask_groq(key, sys_inst, prompt):
 def get_answer(contents, sys_inst, model, prompt, has_media):
     can_use_groq = bool(groq_key) and not has_media
     if user_mode in ("roast", "funny") and gemini_key:
-        model = SMART_MODEL
+        model = FAST_MODEL
     if can_use_groq and (model == FAST_MODEL or not gemini_key):
         try:
             yield ask_groq(groq_key, sys_inst, prompt)
