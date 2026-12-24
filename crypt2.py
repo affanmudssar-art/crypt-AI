@@ -4,6 +4,7 @@ import os
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import streamlit as st
@@ -503,25 +504,23 @@ with st.sidebar:
                     st.rerun()
         else:
             with st.expander(t("⚙️ Admin settings", "⚙️ Admin Settings"), expanded=True):
-                users_summary = load_json(USERS_FILE, {})
-                total_u = len(users_summary)
-                total_l = sum(int(u.get("login_count", 0)) for u in users_summary.values())
-                online_u = sum(1 for u in users_summary.values() if u.get("online"))
-                st.metric(t("Total Users", "Kul Users"), total_u)
-                st.metric(t("Total Logins", "Kul Logins"), total_l)
-                st.metric(t("Online Now", "Abhi Online"), online_u)
-                for uid, udata in list(users_summary.items())[-10:]:
-                    status_dot = "🟢" if udata.get("online") else "⚪"
-                    st.caption(
-                        f"{status_dot} {udata.get('email', uid)} | {udata.get('last_location', 'N/A')} | "
-                        f"Logins: {udata.get('login_count', 0)} | {udata.get('last_login', '')}"
-                    )
-                st.divider()
-
-                st.write(t("👎 Latest dislikes", "👎 Aakhri dislikes"))
-                for d in reversed(load_json(FEEDBACK_FILE, {}).get("dislikes", [])[-10:]):
-                    st.caption(f"{d['time']} | {d['user']}")
-                    st.text(f"Q: {d['question']}\nAI: {d['reply'][:200]}\nReason: {d['reason']}")
+                if st.button("🔔 Test alert"):
+                    webhook = str(get_secret("ADMIN_DISCORD_WEBHOOK") or get_secret("DISCORD_WEBHOOK")).strip()
+                    if not webhook:
+                        st.error("Secrets mein ADMIN_DISCORD_WEBHOOK nahi mila")
+                    else:
+                        try:
+                            req = urllib.request.Request(
+                                webhook,
+                                data=json.dumps({"content": "crypt AI test alert"}).encode(),
+                                headers={"Content-Type": "application/json", "User-Agent": "crypt-ai/1.0"},
+                            )
+                            urllib.request.urlopen(req, timeout=10).read()
+                            st.success("Bhej diya, Discord check karein")
+                        except urllib.error.HTTPError as e:
+                            st.error(f"Discord error {e.code}: {e.read().decode(errors='ignore')[:200]}")
+                        except Exception as e:
+                            st.error(f"Error: {type(e).__name__}")
                 st.divider()
 
                 if saved_api_key:
