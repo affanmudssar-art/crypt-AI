@@ -44,6 +44,10 @@ st.markdown("""
     .stLinkButton a { background-color: #120d1d !important; border: 1px solid #3b2063 !important; color: #f3e8ff !important; border-radius: 10px; }
     [data-testid="stPopover"] button { background-color: #120d1d; border: 1px solid #3b2063; color: #f3e8ff; border-radius: 10px; }
     [data-testid="stPopoverBody"] { background-color: #0e0b16 !important; border: 1px solid #2d1b4e; }
+    /* avatar hatao, user right par, AI left par */
+    [data-testid="stChatMessageAvatarUser"], [data-testid="stChatMessageAvatarAssistant"] { display: none !important; }
+    [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) { margin-left: auto; width: fit-content; max-width: 80%; background-color: rgba(168, 85, 247, 0.16); }
+    [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) { margin-right: auto; width: fit-content; max-width: 90%; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -625,8 +629,8 @@ for i, msg in enumerate(chat_history):
     if msg["role"] != "system":
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
-            if msg["role"] == "assistant":
-                feedback_buttons(i, msg)
+        if msg["role"] == "assistant":
+            feedback_buttons(i, msg)  # message box ke bahar, neeche
 
 def needs_search(sawal):
     words = r"\b(search|google|internet|latest|news|khabar|today|aaj|aj|abhi|current|score|match|weather|mausam|price|rate|keemat|qeemat|release|update|kab|2025|2026|2027)\b"
