@@ -35,6 +35,13 @@ st.markdown("""
     .stButton > button { border-radius: 10px; border: 1px solid #3b2063; background-color: #120d1d; color: #f3e8ff; width: 100%; }
     .stButton > button:hover { border-color: #a855f7; background-color: #221438; box-shadow: 0 0 12px rgba(168, 85, 247, 0.35); }
     [data-testid="stExpander"] { background-color: #0e0b16; border: 1px solid #2d1b4e; border-radius: 12px; }
+    [data-testid="stBottom"], [data-testid="stBottom"] > div, [data-testid="stBottomBlockContainer"] { background: transparent !important; }
+    [data-testid="stChatInput"] > div { background-color: #120d1d !important; border: 1px solid #3b2063 !important; border-radius: 16px; }
+    [data-testid="stChatInput"] div[data-baseweb], [data-testid="stChatInput"] textarea { background-color: transparent !important; color: #f3e8ff !important; }
+    [data-testid="stChatInput"] > div:focus-within { border-color: #a855f7 !important; box-shadow: 0 0 12px rgba(168, 85, 247, 0.35); }
+    .stLinkButton a { background-color: #120d1d !important; border: 1px solid #3b2063 !important; color: #f3e8ff !important; border-radius: 10px; }
+    [data-testid="stPopover"] button { background-color: #120d1d; border: 1px solid #3b2063; color: #f3e8ff; border-radius: 10px; }
+    [data-testid="stPopoverBody"] { background-color: #0e0b16 !important; border: 1px solid #2d1b4e; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -391,106 +398,108 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
-    st.caption(f"👤 **{user_name}** | 🌐 {user_lang}")
-    st.caption(t(f"Logged in as: {user_email}", f"Login: {user_email}"))
-    with st.expander(t("✏️ Edit profile", "✏️ Profile Edit")):
-        new_name = st.text_input(t("Name:", "Naam:"), value=user_name)
-        new_lang = st.selectbox(t("Language:", "Zaban:"), ["English", "Urdu"], index=1 if user_lang == "Urdu" else 0)
-        new_country = st.text_input(t("Country:", "Mulk:"), value=user_country)
-        if st.button(t("💾 Save profile", "💾 Profile Save")) and new_name.strip():
-            with users_lock():
-                users = load_json(USERS_FILE, {})
-                users[username].update({
-                    "name": new_name.strip(),
-                    "language": new_lang,
-                    "country": new_country.strip(),
-                    "country_manual": users[username].get("country_manual", False) or new_country.strip() != user_country,
-                })
-                save_json(USERS_FILE, users)
-            st.rerun()
-    app_url = get_secret("APP_URL") or "https://crypt-ai-56rdblaqnd9oipnwtt2evr.streamlit.app"
-    with st.expander(t("📤 Share crypt AI", "📤 crypt AI share karein")):
-        message = t("Try crypt AI: ", "crypt AI try karo: ") + app_url
-        st.link_button("WhatsApp", "https://wa.me/?text=" + urllib.parse.quote(message))
-        st.caption(t("Or copy the link:", "Ya link copy karein:"))
-        st.code(app_url, language=None)
-    report_email = get_secret("REPORT_EMAIL")
-    if report_email:
-        query = urllib.parse.urlencode({
-            "view": "cm", "fs": "1", "to": report_email, "su": "crypt AI Report",
-            "body": t("What went wrong:\n\n", "Masla kya hua:\n\n"),
-        })
-        st.link_button(t("🚩 Report a problem", "🚩 Masla report karein"), "https://mail.google.com/mail/?" + query)
-    if st.button(t("🚪 Log out", "🚪 Logout")):
-        mark_user_offline_now(username, user_email, profile.get("last_location", user_country or "Unknown"))
-        st.session_state.clear()
-        if local_user:
-            st.rerun()
-        st.logout()
-
-    st.divider()
-    if not st.session_state.is_admin:
-        with st.expander(t("🔒 Admin only", "🔒 Admin Only")):
-            pwd = st.text_input(t("Password:", "Password:"), type="password")
-            if st.button(t("Unlock", "Kholein")) and admin_password and pwd == admin_password:
-                st.session_state.is_admin = True
+    settings = st.popover(t("⚙️ Settings", "⚙️ Settings"), use_container_width=True)
+    with settings:
+        st.caption(f"👤 **{user_name}** | 🌐 {user_lang}")
+        st.caption(t(f"Logged in as: {user_email}", f"Login: {user_email}"))
+        with st.expander(t("✏️ Edit profile", "✏️ Profile Edit")):
+            new_name = st.text_input(t("Name:", "Naam:"), value=user_name)
+            new_lang = st.selectbox(t("Language:", "Zaban:"), ["English", "Urdu"], index=1 if user_lang == "Urdu" else 0)
+            new_country = st.text_input(t("Country:", "Mulk:"), value=user_country)
+            if st.button(t("💾 Save profile", "💾 Profile Save")) and new_name.strip():
+                with users_lock():
+                    users = load_json(USERS_FILE, {})
+                    users[username].update({
+                        "name": new_name.strip(),
+                        "language": new_lang,
+                        "country": new_country.strip(),
+                        "country_manual": users[username].get("country_manual", False) or new_country.strip() != user_country,
+                    })
+                    save_json(USERS_FILE, users)
                 st.rerun()
-    else:
-        with st.expander(t("⚙️ Admin settings", "⚙️ Admin Settings"), expanded=True):
-            users_summary = load_json(USERS_FILE, {})
-            total_u = len(users_summary)
-            total_l = sum(int(u.get("login_count", 0)) for u in users_summary.values())
-            online_u = sum(1 for u in users_summary.values() if u.get("online"))
-            st.metric(t("Total Users", "Kul Users"), total_u)
-            st.metric(t("Total Logins", "Kul Logins"), total_l)
-            st.metric(t("Online Now", "Abhi Online"), online_u)
-            for uid, udata in list(users_summary.items())[-10:]:
-                status_dot = "🟢" if udata.get("online") else "⚪"
-                st.caption(
-                    f"{status_dot} {udata.get('email', uid)} | {udata.get('last_location', 'N/A')} | "
-                    f"Logins: {udata.get('login_count', 0)} | {udata.get('last_login', '')}"
-                )
-            st.divider()
-
-            if saved_api_key:
-                st.success(t("✅ API key saved", "✅ API Key Active!"))
-                if os.path.exists(API_FILE) and st.button(t("🔑 Change key", "🔑 Key Badlein")):
-                    os.remove(API_FILE)
-                    st.rerun()
-            else:
-                nk = st.text_input("Gemini API Key:", type="password")
-                if st.button(t("💾 Save key", "💾 Key Save")) and nk:
-                    save_json(API_FILE, {**load_json(API_FILE, {}), "gemini_key": nk.strip()})
-                    st.rerun()
-                gemini_key = nk
-
-            if get_secret("GROQ_API_KEY"):
-                st.success(t("✅ Groq key saved (Secrets)", "✅ Groq key save hai (Secrets)"))
-            else:
-                if groq_key:
-                    st.success(t("✅ Groq key saved", "✅ Groq key save hai"))
-                gk = st.text_input("Groq API Key:", type="password")
-                if st.button(t("💾 Save Groq key", "💾 Groq key save karein")) and gk.strip():
-                    save_json(API_FILE, {**load_json(API_FILE, {}), "groq_key": gk.strip()})
-                    st.rerun()
-
-            use_web = st.toggle(t("🌐 Internet search", "🌐 Internet Search"), value=True)
-            st.divider()
-            new_lesson = st.text_area(t("Teach the AI a new rule:", "AI ko naya rule sikhayein:"), placeholder=t("Write a new rule...", "Naya rule likhein..."))
-            if st.button(t("💾 Teach", "💾 Seekha Dein")) and new_lesson.strip():
-                knowledge_list.append(new_lesson.strip())
-                save_json(KNOWLEDGE_FILE, knowledge_list)
+        app_url = get_secret("APP_URL") or "https://crypt-ai-56rdblaqnd9oipnwtt2evr.streamlit.app"
+        with st.expander(t("📤 Share crypt AI", "📤 crypt AI share karein")):
+            message = t("Try crypt AI: ", "crypt AI try karo: ") + app_url
+            st.link_button("WhatsApp", "https://wa.me/?text=" + urllib.parse.quote(message))
+            st.caption(t("Or copy the link:", "Ya link copy karein:"))
+            st.code(app_url, language=None)
+        report_email = get_secret("REPORT_EMAIL")
+        if report_email:
+            query = urllib.parse.urlencode({
+                "view": "cm", "fs": "1", "to": report_email, "su": "crypt AI Report",
+                "body": t("What went wrong:\n\n", "Masla kya hua:\n\n"),
+            })
+            st.link_button(t("🚩 Report a problem", "🚩 Masla report karein"), "https://mail.google.com/mail/?" + query)
+        if st.button(t("🚪 Log out", "🚪 Logout")):
+            mark_user_offline_now(username, user_email, profile.get("last_location", user_country or "Unknown"))
+            st.session_state.clear()
+            if local_user:
                 st.rerun()
-            for idx, k_item in enumerate(knowledge_list):
-                c1, c2 = st.columns([4, 1])
-                c1.caption(f"{idx+1}. {k_item}")
-                if c2.button("❌", key=f"dk_{idx}"):
-                    knowledge_list.pop(idx)
+            st.logout()
+
+        st.divider()
+        if not st.session_state.is_admin:
+            with st.expander(t("🔒 Admin only", "🔒 Admin Only")):
+                pwd = st.text_input(t("Password:", "Password:"), type="password")
+                if st.button(t("Unlock", "Kholein")) and admin_password and pwd == admin_password:
+                    st.session_state.is_admin = True
+                    st.rerun()
+        else:
+            with st.expander(t("⚙️ Admin settings", "⚙️ Admin Settings"), expanded=True):
+                users_summary = load_json(USERS_FILE, {})
+                total_u = len(users_summary)
+                total_l = sum(int(u.get("login_count", 0)) for u in users_summary.values())
+                online_u = sum(1 for u in users_summary.values() if u.get("online"))
+                st.metric(t("Total Users", "Kul Users"), total_u)
+                st.metric(t("Total Logins", "Kul Logins"), total_l)
+                st.metric(t("Online Now", "Abhi Online"), online_u)
+                for uid, udata in list(users_summary.items())[-10:]:
+                    status_dot = "🟢" if udata.get("online") else "⚪"
+                    st.caption(
+                        f"{status_dot} {udata.get('email', uid)} | {udata.get('last_location', 'N/A')} | "
+                        f"Logins: {udata.get('login_count', 0)} | {udata.get('last_login', '')}"
+                    )
+                st.divider()
+
+                if saved_api_key:
+                    st.success(t("✅ API key saved", "✅ API Key Active!"))
+                    if os.path.exists(API_FILE) and st.button(t("🔑 Change key", "🔑 Key Badlein")):
+                        os.remove(API_FILE)
+                        st.rerun()
+                else:
+                    nk = st.text_input("Gemini API Key:", type="password")
+                    if st.button(t("💾 Save key", "💾 Key Save")) and nk:
+                        save_json(API_FILE, {**load_json(API_FILE, {}), "gemini_key": nk.strip()})
+                        st.rerun()
+                    gemini_key = nk
+
+                if get_secret("GROQ_API_KEY"):
+                    st.success(t("✅ Groq key saved (Secrets)", "✅ Groq key save hai (Secrets)"))
+                else:
+                    if groq_key:
+                        st.success(t("✅ Groq key saved", "✅ Groq key save hai"))
+                    gk = st.text_input("Groq API Key:", type="password")
+                    if st.button(t("💾 Save Groq key", "💾 Groq key save karein")) and gk.strip():
+                        save_json(API_FILE, {**load_json(API_FILE, {}), "groq_key": gk.strip()})
+                        st.rerun()
+
+                use_web = st.toggle(t("🌐 Internet search", "🌐 Internet Search"), value=True)
+                st.divider()
+                new_lesson = st.text_area(t("Teach the AI a new rule:", "AI ko naya rule sikhayein:"), placeholder=t("Write a new rule...", "Naya rule likhein..."))
+                if st.button(t("💾 Teach", "💾 Seekha Dein")) and new_lesson.strip():
+                    knowledge_list.append(new_lesson.strip())
                     save_json(KNOWLEDGE_FILE, knowledge_list)
                     st.rerun()
-            if st.button(t("🔒 Lock admin", "🔒 Lock Admin")):
-                st.session_state.is_admin = False
-                st.rerun()
+                for idx, k_item in enumerate(knowledge_list):
+                    c1, c2 = st.columns([4, 1])
+                    c1.caption(f"{idx+1}. {k_item}")
+                    if c2.button("❌", key=f"dk_{idx}"):
+                        knowledge_list.pop(idx)
+                        save_json(KNOWLEDGE_FILE, knowledge_list)
+                        st.rerun()
+                if st.button(t("🔒 Lock admin", "🔒 Lock Admin")):
+                    st.session_state.is_admin = False
+                    st.rerun()
 
 touch_presence_and_check_offline(username, user_email)
 
@@ -607,7 +616,7 @@ def record_call(key, reply):
         usage[username] = {"day": today_pkt(), "count": count + 1, "cache": cache}
         save_json(USAGE_FILE, usage)
 
-st.sidebar.caption(t(f"📊 Questions today: {used_today()}/{DAILY_LIMIT}", f"📊 Aaj ke sawal: {used_today()}/{DAILY_LIMIT}"))
+settings.caption(t(f"📊 Questions today: {used_today()}/{DAILY_LIMIT}", f"📊 Aaj ke sawal: {used_today()}/{DAILY_LIMIT}"))
 
 user_input = st.chat_input(
     t(f"Ask crypt AI, {user_name}...", f"crypt AI se poochein, {user_name}..."),
