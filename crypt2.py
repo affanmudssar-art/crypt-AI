@@ -48,20 +48,53 @@ st.markdown("""
     [data-testid="stChatMessageAvatarUser"], [data-testid="stChatMessageAvatarAssistant"] { display: none !important; }
     [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) { margin-left: auto; width: fit-content; max-width: 80%; background-color: rgba(56, 189, 248, 0.16); }
     [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) { margin-right: auto; width: fit-content; max-width: 90%; }
-    /* ---- winter: girti barf ---- */
-    [data-testid="stMain"]::before, [data-testid="stMain"]::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 5; }
-    [data-testid="stMain"]::before { background-image: radial-gradient(3px 3px at 20px 30px, #fff 50%, transparent 51%), radial-gradient(2px 2px at 110px 140px, #dbeeff 50%, transparent 51%), radial-gradient(4px 4px at 170px 60px, rgba(255,255,255,.8) 50%, transparent 51%); background-size: 200px 200px; animation: snow 9s linear infinite; opacity: .7; }
-    [data-testid="stMain"]::after { background-image: radial-gradient(1.5px 1.5px at 60px 80px, #fff 50%, transparent 51%), radial-gradient(1px 1px at 130px 20px, #fff 50%, transparent 51%), radial-gradient(2px 2px at 30px 120px, #cfe8ff 50%, transparent 51%); background-size: 150px 150px; animation: snow-far 14s linear infinite; opacity: .5; }
-    @keyframes snow { from { background-position: 0 0; } to { background-position: 200px 600px; } }
-    @keyframes snow-far { from { background-position: 0 0; } to { background-position: -150px 450px; } }
-    @media (prefers-reduced-motion: reduce) { [data-testid="stMain"]::before, [data-testid="stMain"]::after { animation: none; } }
-    /* AI ka jawab: barf wala sheesha */
-    [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) { position: relative; margin-top: 10px; padding-top: 18px; background: linear-gradient(160deg, rgba(186,230,253,.22), rgba(56,189,248,.07)); border: 1px solid rgba(224,242,254,.55); box-shadow: 0 0 18px rgba(125,211,252,.22), inset 0 0 22px rgba(224,242,254,.12); backdrop-filter: blur(6px); }
-    [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"])::before { content: ""; position: absolute; top: -6px; left: 10px; right: 10px; height: 14px; pointer-events: none; background: radial-gradient(circle at 11px 3px, #f4fbff 10px, transparent 11px) 0 0 / 22px 14px repeat-x; filter: drop-shadow(0 2px 3px rgba(125,211,252,.6)); }
+    /* AI ka box user ke box jaisa */
+    [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) { background-color: rgba(56, 189, 248, 0.16); }
 </style>
 """, unsafe_allow_html=True)
 
 st.markdown('<p class="modern-title">❄️ crypt AI</p>', unsafe_allow_html=True)
+
+# --- Girti barf: likhne par rukti hai, 2 minute khamoshi ke baad wapas ---
+SNOW_JS = r"""
+(function () {
+  if (window.__snow) return;
+  window.__snow = true;
+  const c = document.createElement('canvas');
+  c.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:999;transition:opacity 1s';
+  document.body.appendChild(c);
+  const g = c.getContext('2d');
+  const flakes = Array.from({ length: 110 }, () => ({ x: Math.random(), y: Math.random(), r: 1 + Math.random() * 2.5, v: 0.4 + Math.random(), p: Math.random() * 6 }));
+  let paused = false, timer = null;
+  function draw() {
+    if (c.width !== window.innerWidth || c.height !== window.innerHeight) { c.width = window.innerWidth; c.height = window.innerHeight; }
+    g.clearRect(0, 0, c.width, c.height);
+    g.fillStyle = 'rgba(235,247,255,0.8)';
+    for (const f of flakes) {
+      if (!paused) { f.y += f.v / c.height; f.p += 0.01; if (f.y > 1) { f.y = 0; f.x = Math.random(); } }
+      g.beginPath();
+      g.arc(f.x * c.width + Math.sin(f.p) * 12, f.y * c.height, f.r, 0, 7);
+      g.fill();
+    }
+    requestAnimationFrame(draw);
+  }
+  function pause(e) {
+    if (!e.target.closest || !e.target.closest('[data-testid="stChatInput"]')) return;
+    paused = true;
+    c.style.opacity = '0';
+    clearTimeout(timer);
+    timer = setTimeout(() => { paused = false; c.style.opacity = '1'; }, 120000);
+  }
+  document.addEventListener('input', pause, true);
+  document.addEventListener('keydown', pause, true);
+  draw();
+})();
+"""
+components.html(
+    "<script>const d = window.parent.document; const s = d.createElement('script'); s.textContent = "
+    + json.dumps(SNOW_JS) + "; d.body.appendChild(s); s.remove();</script>",
+    height=0,
+)
 
 def t(english, urdu):
     return urdu if st.session_state.get("lang") == "Urdu" else english
