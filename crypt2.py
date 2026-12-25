@@ -1,4 +1,4 @@
-import hashlib
+ import hashlib
 import json
 import os
 import re
@@ -22,7 +22,7 @@ USERS_FILE, CHATS_DIR, API_FILE, KNOWLEDGE_FILE = (
 )
 OFFLINE_AFTER_SEC = 300  # 5 min activity na ho to offline
 
-st.set_page_config(page_title="crypt AI", page_icon="✨", layout="centered")
+st.set_page_config(page_title="crypt AI", page_icon="❄️", layout="centered")
 
 st.markdown("""
 <style>
@@ -30,28 +30,38 @@ st.markdown("""
     footer {visibility: hidden;}
     [data-testid="stHeader"] { background: transparent; }
     [data-testid="stToolbarActions"], .stAppDeployButton, [data-testid="stDecoration"] { display: none; }
-    .stApp { background: radial-gradient(circle at top right, #1b0d2e 0%, #07070b 55%, #050508 100%); color: #f3f0f8; }
-    [data-testid="stSidebar"] { background-color: #09080e; border-right: 1px solid #2d1b4e; }
-    .modern-title { font-size: 2.5rem; font-weight: 800; background: linear-gradient(90deg, #9333ea 0%, #c084fc 50%, #e879f9 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 0px; }
-    [data-testid="stChatMessage"] { background-color: rgba(168, 85, 247, 0.05); border: 1px solid rgba(168, 85, 247, 0.18); border-radius: 16px; padding: 12px 16px; margin-bottom: 10px; }
-    .stButton > button { border-radius: 10px; border: 1px solid #3b2063; background-color: #120d1d; color: #f3e8ff; width: 100%; }
-    .stButton > button:hover { border-color: #a855f7; background-color: #221438; box-shadow: 0 0 12px rgba(168, 85, 247, 0.35); }
-    [data-testid="stExpander"] { background-color: #0e0b16; border: 1px solid #2d1b4e; border-radius: 12px; }
+    .stApp { background: radial-gradient(circle at top right, #0d3052 0%, #06101c 55%, #03070d 100%); color: #eef7ff; }
+    [data-testid="stSidebar"] { background-color: #061120; border-right: 1px solid #17406b; }
+    .modern-title { font-size: 2.5rem; font-weight: 800; background: linear-gradient(90deg, #38bdf8 0%, #bae6fd 50%, #ffffff 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 0px; }
+    [data-testid="stChatMessage"] { background-color: rgba(56, 189, 248, 0.05); border: 1px solid rgba(56, 189, 248, 0.18); border-radius: 16px; padding: 12px 16px; margin-bottom: 10px; }
+    .stButton > button { border-radius: 10px; border: 1px solid #1e4b7a; background-color: #0a1a2e; color: #e6f4ff; width: 100%; }
+    .stButton > button:hover { border-color: #7dd3fc; background-color: #10304f; box-shadow: 0 0 12px rgba(56, 189, 248, 0.35); }
+    [data-testid="stExpander"] { background-color: #081525; border: 1px solid #17406b; border-radius: 12px; }
     [data-testid="stBottom"], [data-testid="stBottom"] > div, [data-testid="stBottomBlockContainer"] { background: transparent !important; }
-    [data-testid="stChatInput"] > div { background-color: #120d1d !important; border: 1px solid #3b2063 !important; border-radius: 16px; }
-    [data-testid="stChatInput"] div[data-baseweb], [data-testid="stChatInput"] textarea { background-color: transparent !important; color: #f3e8ff !important; }
-    [data-testid="stChatInput"] > div:focus-within { border-color: #a855f7 !important; box-shadow: 0 0 12px rgba(168, 85, 247, 0.35); }
-    .stLinkButton a { background-color: #120d1d !important; border: 1px solid #3b2063 !important; color: #f3e8ff !important; border-radius: 10px; }
-    [data-testid="stPopover"] button { background-color: #120d1d; border: 1px solid #3b2063; color: #f3e8ff; border-radius: 10px; }
-    [data-testid="stPopoverBody"] { background-color: #0e0b16 !important; border: 1px solid #2d1b4e; }
+    [data-testid="stChatInput"] > div { background-color: #0a1a2e !important; border: 1px solid #1e4b7a !important; border-radius: 16px; }
+    [data-testid="stChatInput"] div[data-baseweb], [data-testid="stChatInput"] textarea { background-color: transparent !important; color: #e6f4ff !important; }
+    [data-testid="stChatInput"] > div:focus-within { border-color: #7dd3fc !important; box-shadow: 0 0 12px rgba(56, 189, 248, 0.35); }
+    .stLinkButton a { background-color: #0a1a2e !important; border: 1px solid #1e4b7a !important; color: #e6f4ff !important; border-radius: 10px; }
+    [data-testid="stPopover"] button { background-color: #0a1a2e; border: 1px solid #1e4b7a; color: #e6f4ff; border-radius: 10px; }
+    [data-testid="stPopoverBody"] { background-color: #081525 !important; border: 1px solid #17406b; }
     /* avatar hatao, user right par, AI left par */
     [data-testid="stChatMessageAvatarUser"], [data-testid="stChatMessageAvatarAssistant"] { display: none !important; }
-    [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) { margin-left: auto; width: fit-content; max-width: 80%; background-color: rgba(168, 85, 247, 0.16); }
+    [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) { margin-left: auto; width: fit-content; max-width: 80%; background-color: rgba(56, 189, 248, 0.16); }
     [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) { margin-right: auto; width: fit-content; max-width: 90%; }
+    /* ---- winter: girti barf ---- */
+    [data-testid="stMain"]::before, [data-testid="stMain"]::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+    [data-testid="stMain"]::before { background-image: radial-gradient(3px 3px at 20px 30px, #fff 50%, transparent 51%), radial-gradient(2px 2px at 110px 140px, #dbeeff 50%, transparent 51%), radial-gradient(4px 4px at 170px 60px, rgba(255,255,255,.8) 50%, transparent 51%); background-size: 200px 200px; animation: snow 9s linear infinite; opacity: .7; }
+    [data-testid="stMain"]::after { background-image: radial-gradient(1.5px 1.5px at 60px 80px, #fff 50%, transparent 51%), radial-gradient(1px 1px at 130px 20px, #fff 50%, transparent 51%), radial-gradient(2px 2px at 30px 120px, #cfe8ff 50%, transparent 51%); background-size: 150px 150px; animation: snow-far 14s linear infinite; opacity: .5; }
+    @keyframes snow { from { background-position: 0 0; } to { background-position: 200px 600px; } }
+    @keyframes snow-far { from { background-position: 0 0; } to { background-position: -150px 450px; } }
+    @media (prefers-reduced-motion: reduce) { [data-testid="stMain"]::before, [data-testid="stMain"]::after { animation: none; } }
+    /* AI ka jawab: barf wala sheesha */
+    [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) { position: relative; margin-top: 10px; padding-top: 18px; background: linear-gradient(160deg, rgba(186,230,253,.22), rgba(56,189,248,.07)); border: 1px solid rgba(224,242,254,.55); box-shadow: 0 0 18px rgba(125,211,252,.22), inset 0 0 22px rgba(224,242,254,.12); backdrop-filter: blur(6px); }
+    [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"])::before { content: ""; position: absolute; top: -6px; left: 10px; right: 10px; height: 14px; pointer-events: none; background: radial-gradient(circle at 11px 3px, #f4fbff 10px, transparent 11px) 0 0 / 22px 14px repeat-x; filter: drop-shadow(0 2px 3px rgba(125,211,252,.6)); }
 </style>
 """, unsafe_allow_html=True)
 
-st.markdown('<p class="modern-title">✨ crypt AI</p>', unsafe_allow_html=True)
+st.markdown('<p class="modern-title">❄️ crypt AI</p>', unsafe_allow_html=True)
 
 def t(english, urdu):
     return urdu if st.session_state.get("lang") == "Urdu" else english
@@ -308,9 +318,6 @@ if not st.user.is_logged_in and "local_user" not in st.session_state:
                 st.error(error)
             else:
                 st.rerun()
-    with login_tab:
-        help_email = get_secret("REPORT_EMAIL")
-        st.caption(t("Forgot password? Contact the admin", "Password bhool gaye? Admin se raabta karein") + (f": {help_email}" if help_email else ""))
     with signup_tab, st.form("signup_form"):
         new_u = st.text_input("Username")
         new_n = st.text_input(t("Your name", "Aap ka naam"))
@@ -481,7 +488,7 @@ with st.sidebar:
     st.subheader(t("💬 Chats", "💬 Chats"))
     for cid in reversed(list(all_chats.keys())):
         title = show_title(all_chats[cid]["title"])
-        lbl = f"🟣 {title}" if cid == st.session_state.current_chat_id else f"⚫ {title}"
+        lbl = f"🔵 {title}" if cid == st.session_state.current_chat_id else f"⚫ {title}"
         if st.button(lbl, key=f"c_{cid}"):
             st.session_state.current_chat_id = cid
             st.rerun()
@@ -619,22 +626,6 @@ with st.sidebar:
                         save_json(API_FILE, {**load_json(API_FILE, {}), "groq_key": gk.strip()})
                         st.rerun()
 
-                reset_user = st.text_input("Reset password: username").strip().lower()
-                reset_pw = st.text_input("Naya password (8+ characters)", type="password")
-                if st.button("🔁 Password reset"):
-                    with users_lock():
-                        accounts = load_json(ACCOUNTS_FILE, {})
-                        if reset_user not in accounts:
-                            st.error("Yeh username nahi mila")
-                        elif len(reset_pw) < 8:
-                            st.error("Password kam az kam 8 characters ka ho")
-                        else:
-                            salt = os.urandom(16).hex()
-                            accounts[reset_user].update({"salt": salt, "hash": hash_password(reset_pw, salt), "tokens": {}})
-                            save_json(ACCOUNTS_FILE, accounts)
-                            failed_logins().pop(reset_user, None)
-                            st.success("Password badal gaya")
-                st.divider()
 
                 use_web = st.toggle(t("🌐 Internet search", "🌐 Internet Search"), value=use_web)
                 st.session_state.use_web = use_web
