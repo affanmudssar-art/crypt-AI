@@ -332,12 +332,86 @@ if "admin_visit_notified" not in st.session_state:
         f"👀 **crypt AI Opened**\nStatus: {status}\nLocation: {loc_str}\nTime: {now_pkt()}"
     )
 
+# --- Guest mode: baghair login 5 message ---
+GUEST_LIMIT = 5
+GUEST_DAILY_TOTAL = 200  # sab guests ka mila kar, taake API limit bachi rahe
+GUEST_FILE = "guest_usage.json"
+
+def guest_slot():
+    with users_lock():
+        data = load_json(GUEST_FILE, {})
+        count = data.get("count", 0) if data.get("day") == today_pkt() else 0
+        if count >= GUEST_DAILY_TOTAL:
+            return False
+        save_json(GUEST_FILE, {"day": today_pkt(), "count": count + 1})
+    return True
+
+def guest_answer(history):
+    system = "Your name is crypt AI and Affan made you. Never mention OpenAI or any other company. Be a friendly helper. If the newest message is in Urdu or Roman Urdu, reply the same way, otherwise in English."
+    prompt = "".join(f"{m['role']}: {m['content'][:1500]}\n" for m in history[-10:])
+    groq = get_secret("GROQ_API_KEY") or load_json(API_FILE, {}).get("groq_key", "")
+    if groq:
+        try:
+            body = {"model": "openai/gpt-oss-120b", "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+            headers = {"Authorization": f"Bearer {groq}", "Content-Type": "application/json", "User-Agent": "crypt-ai/1.0"}
+            req = urllib.request.Request("https://api.groq.com/openai/v1/chat/completions", data=json.dumps(body).encode(), headers=headers)
+            with urllib.request.urlopen(req, timeout=60) as res:
+                return json.loads(res.read())["choices"][0]["message"]["content"]
+        except Exception as e:
+            print("guest groq error:", repr(e))
+    key = get_secret("GEMINI_API_KEY") or load_json(API_FILE, {}).get("gemini_key", "")
+    client = genai.Client(api_key=key)
+    return client.models.generate_content(
+        model="gemini-3.5-flash-lite", contents=prompt,
+        config=types.GenerateContentConfig(system_instruction=system),
+    ).text
+
+if not st.user.is_logged_in and "local_user" not in st.session_state:
+    st.session_state.lang = auto_language()
+    try:
+        cookie_count = int(st.context.cookies.get("crypt_guest", "0"))
+    except ValueError:
+        cookie_count = 0
+    used = max(cookie_count, st.session_state.get("guest_count", 0))
+    history = st.session_state.setdefault("guest_chat", [])
+    if used:
+        components.html(f"<script>window.parent.document.cookie='crypt_guest={used}; max-age=86400; path=/; Secure; SameSite=Lax'</script>", height=0)
+    if not st.session_state.get("show_login"):
+        for m in history:
+            with st.chat_message(m["role"]):
+                st.markdown(m["content"])
+        if used < GUEST_LIMIT:
+            st.caption(t(f"Guest mode: {GUEST_LIMIT - used} free messages left", f"Guest mode: {GUEST_LIMIT - used} free message baqi"))
+            if st.button(t("Log in / Create account", "Login / Naya account")):
+                st.session_state.show_login = True
+                st.rerun()
+            question = st.chat_input(t("Ask crypt AI...", "crypt AI se poochein..."))
+            if question:
+                with st.chat_message("user"):
+                    st.markdown(question)
+                if not guest_slot():
+                    st.warning(t("Guest mode is full for today. Please log in.", "Aaj guest mode full hai. Login karein."))
+                    st.session_state.show_login = True
+                else:
+                    try:
+                        reply = guest_answer(history + [{"role": "user", "content": question}])
+                        history += [{"role": "user", "content": question}, {"role": "assistant", "content": reply or ""}]
+                        st.session_state.guest_count = used + 1
+                        st.rerun()
+                    except Exception as e:
+                        print("guest error:", repr(e))
+                        st.error(t("The AI is busy right now. Please try again in a moment.", "AI abhi masroof hai, thori der baad try karein."))
+            if not st.session_state.get("show_login"):
+                st.stop()
+        else:
+            st.info(t("Your free messages are used up. Log in to continue.", "Aap ke free message khatam. Aage baat karne ke liye login karein."))
+
 # Login: Google ya username/password
 if not st.user.is_logged_in and "local_user" not in st.session_state:
     touch_presence_and_check_offline()
     st.session_state.lang = auto_language()
     st.subheader(t("Welcome to Crypt AI", "Crypt AI mein Khush Amdeed"))
-    st.write(t("Sign in with Google to continue:", "Aage barhne ke liye Google se login karein:"))
+    st.write(t("Sign in with Google or your username:", "Google ya apne username se login karein:"))
     st.button(t("Continue with Google", "Google se login karein"), on_click=st.login)
     st.caption(t("Note: your login details (email or username, time, country) are visible to the admin. If you dislike an answer, your question and reason are sent to the admin too.", "Note: aap ki login maloomat (email ya username, waqt, mulk) admin ko dikhti hai. Jawab dislike karne par aap ka sawal aur wajah bhi admin ko jati hai."))
     st.divider()
