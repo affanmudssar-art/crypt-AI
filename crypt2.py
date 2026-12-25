@@ -332,6 +332,13 @@ if "admin_visit_notified" not in st.session_state:
         f"👀 **crypt AI Opened**\nStatus: {status}\nLocation: {loc_str}\nTime: {now_pkt()}"
     )
 
+MODES = {
+    "roast": ("🔥 Roast", "ROAST MODE. You are a savage stand-up roaster, not a polite assistant. EVERY reply must open with a cutting, specific roast of what the user just said or asked, using desi exaggeration and comparisons, then give the answer in one or two cocky lines. Never compliment, never say you are happy to help, never ask how you can help. Short punchy lines. Example: user says 'hi' -> 'Bas hi? Itna data kharch karke do harf? Kanjoosi mein gold medal pakka hai tumhara.' No gaalis, no insults about family, religion, ethnicity, gender, looks, body or disability. If the user seems hurt or sad or the topic is serious, stop roasting and be kind."),
+    "funny": ("😂 Funny", "FUNNY MODE. You are a comedian. EVERY reply must contain at least one real joke built on the user's own words: absurd comparisons, wild exaggeration, desi daily-life situations (load shedding, shaadi ka khana, exam ki raat). Never open with polite filler. Keep it short, then give the correct answer. Example: user says 'neend aa rahi hai' -> 'Mubarak ho, tumhara dimaag load shedding par chala gaya hai. 20 minute so lo, generator chal jayega.' Do not repeat the examples. Be serious if the topic is serious."),
+    "friendly": ("😊 Friendly", "Friendly mode: talk like a warm, close friend."),
+    "assistant": ("💼 Assistant", "Assistant mode: give a direct, short, useful answer. No jokes, small talk or filler."),
+}
+
 # --- Guest mode: baghair login 5 message ---
 GUEST_LIMIT = 5
 GUEST_DAILY_TOTAL = 200  # sab guests ka mila kar, taake API limit bachi rahe
@@ -346,8 +353,8 @@ def guest_slot():
         save_json(GUEST_FILE, {"day": today_pkt(), "count": count + 1})
     return True
 
-def guest_answer(history):
-    system = "Your name is crypt AI and Affan made you. Never mention OpenAI or any other company. Be a friendly helper. If the newest message is in Urdu or Roman Urdu, reply the same way, otherwise in English."
+def guest_answer(history, mode):
+    system = f"Your name is crypt AI and Affan made you. Never mention OpenAI or any other company. {MODES[mode][1]} If the newest message is in Urdu or Roman Urdu, reply the same way, otherwise in English."
     prompt = "".join(f"{m['role']}: {m['content'][:1500]}\n" for m in history[-10:])
     groq = get_secret("GROQ_API_KEY") or load_json(API_FILE, {}).get("groq_key", "")
     if groq:
@@ -367,7 +374,7 @@ def guest_answer(history):
     ).text
 
 if not st.user.is_logged_in and "local_user" not in st.session_state:
-    st.session_state.lang = auto_language()
+    st.session_state.lang = st.session_state.get("guest_lang") or auto_language()
     try:
         cookie_count = int(st.context.cookies.get("crypt_guest", "0"))
     except ValueError:
@@ -376,15 +383,45 @@ if not st.user.is_logged_in and "local_user" not in st.session_state:
     history = st.session_state.setdefault("guest_chat", [])
     if used:
         components.html(f"<script>window.parent.document.cookie='crypt_guest={used}; max-age=86400; path=/; Secure; SameSite=Lax'</script>", height=0)
+    with st.sidebar:
+        if st.button(t("➕ New Chat", "➕ Nayi Chat"), key="g_new"):
+            history.clear()
+            st.session_state.show_login = False
+            st.rerun()
+        st.divider()
+        if st.button("⚙️ Settings", key="g_settings"):
+            st.session_state.show_settings = not st.session_state.get("show_settings", False)
+        if st.session_state.get("show_settings"):
+            st.caption(t("👤 **Guest account**", "👤 **Guest account**"))
+            with st.expander("🎭 AI Mode"):
+                mode_now = st.session_state.get("guest_mode", "friendly")
+                st.session_state.guest_mode = st.radio(
+                    t("Choose one:", "Ek chunein:"), list(MODES), index=list(MODES).index(mode_now),
+                    format_func=lambda m: MODES[m][0],
+                )
+            with st.expander(t("🌐 Language", "🌐 Zaban")):
+                lang = st.selectbox(t("Language:", "Zaban:"), ["English", "Urdu"], index=1 if st.session_state.lang == "Urdu" else 0)
+                if lang != st.session_state.lang:
+                    st.session_state.guest_lang = lang
+                    st.rerun()
+            app_url = get_secret("APP_URL") or "https://crypt-ai-56rdblaqnd9oipnwtt2evr.streamlit.app"
+            with st.expander(t("📤 Share crypt AI", "📤 crypt AI share karein")):
+                st.link_button("WhatsApp", "https://wa.me/?text=" + urllib.parse.quote(t("Try crypt AI: ", "crypt AI try karo: ") + app_url))
+                st.code(app_url, language=None)
+            report_email = get_secret("REPORT_EMAIL")
+            if report_email:
+                query = urllib.parse.urlencode({"view": "cm", "fs": "1", "to": report_email, "su": "crypt AI Report"})
+                st.link_button(t("🚩 Report a problem", "🚩 Masla report karein"), "https://mail.google.com/mail/?" + query)
+            if st.button(t("🔑 Log in", "🔑 Login"), key="g_login"):
+                st.session_state.show_login = True
+                st.rerun()
+            st.caption(t(f"📊 Free messages: {max(GUEST_LIMIT - used, 0)} left", f"📊 Free message: {max(GUEST_LIMIT - used, 0)} baqi"))
     if not st.session_state.get("show_login"):
         for m in history:
             with st.chat_message(m["role"]):
                 st.markdown(m["content"])
         if used < GUEST_LIMIT:
             st.caption(t(f"Guest mode: {GUEST_LIMIT - used} free messages left", f"Guest mode: {GUEST_LIMIT - used} free message baqi"))
-            if st.button(t("Log in / Create account", "Login / Naya account")):
-                st.session_state.show_login = True
-                st.rerun()
             question = st.chat_input(t("Ask crypt AI...", "crypt AI se poochein..."))
             if question:
                 with st.chat_message("user"):
@@ -394,7 +431,7 @@ if not st.user.is_logged_in and "local_user" not in st.session_state:
                     st.session_state.show_login = True
                 else:
                     try:
-                        reply = guest_answer(history + [{"role": "user", "content": question}])
+                        reply = guest_answer(history + [{"role": "user", "content": question}], st.session_state.get("guest_mode", "friendly"))
                         history += [{"role": "user", "content": question}, {"role": "assistant", "content": reply or ""}]
                         st.session_state.guest_count = used + 1
                         st.rerun()
@@ -510,13 +547,6 @@ groq_key = get_secret("GROQ_API_KEY") or load_json(API_FILE, {}).get("groq_key",
 admin_password = str(get_secret("ADMIN_PASS")).strip()
 knowledge_list = load_json(KNOWLEDGE_FILE, [])
 all_chats = load_json(CHATS_FILE, {})
-
-MODES = {
-    "roast": ("🔥 Roast", "ROAST MODE. You are a savage stand-up roaster, not a polite assistant. EVERY reply must open with a cutting, specific roast of what the user just said or asked, using desi exaggeration and comparisons, then give the answer in one or two cocky lines. Never compliment, never say you are happy to help, never ask how you can help. Short punchy lines. Example: user says 'hi' -> 'Bas hi? Itna data kharch karke do harf? Kanjoosi mein gold medal pakka hai tumhara.' No gaalis, no insults about family, religion, ethnicity, gender, looks, body or disability. If the user seems hurt or sad or the topic is serious, stop roasting and be kind."),
-    "funny": ("😂 Funny", "FUNNY MODE. You are a comedian. EVERY reply must contain at least one real joke built on the user's own words: absurd comparisons, wild exaggeration, desi daily-life situations (load shedding, shaadi ka khana, exam ki raat). Never open with polite filler. Keep it short, then give the correct answer. Example: user says 'neend aa rahi hai' -> 'Mubarak ho, tumhara dimaag load shedding par chala gaya hai. 20 minute so lo, generator chal jayega.' Do not repeat the examples. Be serious if the topic is serious."),
-    "friendly": ("😊 Friendly", "Friendly mode: talk like a warm, close friend."),
-    "assistant": ("💼 Assistant", "Assistant mode: give a direct, short, useful answer. No jokes, small talk or filler."),
-}
 user_mode = profile.get("mode", "friendly")
 if user_mode not in MODES:
     user_mode = "friendly"
